@@ -90,12 +90,18 @@ NEXT_PUBLIC_API_URL=http://localhost:3001/api
 
 ### 3. Initialize the Database
 
-Make sure MySQL is running and the `school_saas` database exists, then push the Prisma schema and optionally seed sample data:
+Make sure MySQL is running and the `school_saas` database exists, then generate the Prisma client, apply migrations, and optionally seed sample data:
 
 ```bash
 pnpm db:generate
-pnpm db:push
+pnpm db:migrate:deploy
 pnpm --filter @school-saas/api prisma:seed
+```
+
+When changing `apps/api/prisma/schema.prisma` during development, create a migration file with:
+
+```bash
+pnpm db:migrate:dev
 ```
 
 ### 4. Run the Applications
@@ -130,6 +136,9 @@ start-all.bat
 | `pnpm dev:app` | Start the Expo development server |
 | `pnpm --filter @school-saas/app web` | Run the Expo app in web mode |
 | `pnpm db:generate` | Generate Prisma Client |
-| `pnpm db:push` | Push Prisma schema changes to MySQL |
+| `pnpm db:migrate:dev` | Create and apply a new Prisma migration in development |
+| `pnpm db:migrate:deploy` | Apply pending Prisma migrations (team/production sync) |
+| `pnpm db:push` | Quick schema prototype push (no migration file) |
+| `pnpm typecheck` | Typecheck `@school-saas/api`, `@school-saas/admin-web`, and `@school-saas/app` |
 | `pnpm --filter @school-saas/api prisma:seed` | Seed the database via `apps/api/prisma/seed.ts` |
 | `pnpm --filter @school-saas/app typecheck` | Run TypeScript type checking on the mobile app |

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client & Validate Schema
+        run: |
+          pnpm --filter @school-saas/api prisma:generate
+          pnpm --filter @school-saas/api exec prisma validate
+
+      - name: Typecheck all apps
+        run: |
+          pnpm --filter @school-saas/api exec tsc --noEmit
+          pnpm --filter @school-saas/admin-web exec tsc --noEmit
+          pnpm --filter @school-saas/app exec tsc --noEmit
+
+      - name: Build API & Admin Web
+        run: |
+          pnpm --filter @school-saas/api build
+          pnpm --filter @school-saas/admin-web build
