@@ -1,0 +1,327 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { SchoolRole } from '@prisma/client';
+import * as bcrypt from 'bcryptjs';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  ActivateParentDto,
+  ChangePasswordDto,
+  LinkChildDto,
+  LoginDto,
+} from './dto/auth.dto';
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwtService: JwtService,
+  ) {}
+
+  async login(dto: LoginDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { username: dto.username.trim().toLowerCase() },
+    });
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Invalid username or password');
+    }
+
+    const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
+    if (!isPasswordValid) {
+      throw new UnauthorizedException('Invalid username or password');
+    }
+
+    const context = await this.buildUserContext(user.id);
+    const accessToken = this.signToken(user);
+
+    return {
+      accessToken,
+      ...context,
+    };
+  }
+
+  /**
+   * Privacy-first parent onboarding: activates a parent account using only
+   * a student's parentInviteCode and a chosen username + password (no phone/email).
+   */
+  async activateParentWithCode(dto: ActivateParentDto) {
+    const normalizedUsername = dto.username.trim().toLowerCase();
+    const existingUser = await this.prisma.user.findUnique({
+      where: { username: normalizedUsername },
+    });
+    if (existingUser) {
+      throw new ConflictException('Username is already taken');
+    }
+
+    const studentProfile = await this.prisma.studentProfile.findUnique({
+      where: { parentInviteCode: dto.inviteCode.trim().toUpperCase() },
+      include: { school: true },
+    });
+
+    if (!studentProfile || !studentProfile.school.isActive) {
+      throw new BadRequestException('Invalid or inactive invite code');
+    }
+
+    if (studentProfile.inviteUsesCount >= studentProfile.inviteMaxUses) {
+      throw new BadRequestException('Invite code has reached maximum uses');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.password, 10);
+
+    const createdUser = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          username: normalizedUsername,
+          passwordHash,
+          fullName: dto.fullName.trim(),
+          isSuperAdmin: false,
+          mustChangePassword: false,
+        },
+      });
+
+      const membership = await tx.schoolMembership.create({
+        data: {
+          userId: user.id,
+          schoolId: studentProfile.schoolId,
+        },
+      });
+
+      await tx.schoolMembershipRole.create({
+        data: {
+          membershipId: membership.id,
+          role: SchoolRole.PARENT,
+        },
+      });
+
+      await tx.parentStudentLink.create({
+        data: {
+          schoolId: studentProfile.schoolId,
+          parentUserId: user.id,
+          studentProfileId: studentProfile.id,
+          relation: dto.relation?.trim() || 'ولي أمر',
+        },
+      });
+
+      await tx.studentProfile.update({
+        where: { id: studentProfile.id },
+        data: { inviteUsesCount: { increment: 1 } },
+      });
+
+      return user;
+    });
+
+    const context = await this.buildUserContext(createdUser.id);
+    const accessToken = this.signToken(createdUser);
+
+    return {
+      accessToken,
+      ...context,
+    };
+  }
+
+  /**
+   * Links an additional child (even from a different school) to an existing user.
+   */
+  async linkChildWithCode(userId: string, dto: LinkChildDto) {
+    const studentProfile = await this.prisma.studentProfile.findUnique({
+      where: { parentInviteCode: dto.inviteCode.trim().toUpperCase() },
+      include: { school: true },
+    });
+
+    if (!studentProfile || !studentProfile.school.isActive) {
+      throw new BadRequestException('Invalid or inactive invite code');
+    }
+
+    if (studentProfile.userId === userId) {
+      throw new BadRequestException('لا يمكن ربط حساب الطالب كولي أمر لنفسه');
+    }
+
+    if (studentProfile.inviteUsesCount >= studentProfile.inviteMaxUses) {
+      throw new BadRequestException('Invite code has reached maximum uses');
+    }
+
+    const existingLink = await this.prisma.parentStudentLink.findUnique({
+      where: {
+        parentUserId_studentProfileId: {
+          parentUserId: userId,
+          studentProfileId: studentProfile.id,
+        },
+      },
+    });
+
+    if (existingLink) {
+      throw new ConflictException('This child is already linked to your account');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const membership = await tx.schoolMembership.upsert({
+        where: {
+          userId_schoolId: {
+            userId,
+            schoolId: studentProfile.schoolId,
+          },
+        },
+        update: { isActive: true },
+        create: {
+          userId,
+          schoolId: studentProfile.schoolId,
+        },
+      });
+
+      await tx.schoolMembershipRole.upsert({
+        where: {
+          membershipId_role: {
+            membershipId: membership.id,
+            role: SchoolRole.PARENT,
+          },
+        },
+        update: {},
+        create: {
+          membershipId: membership.id,
+          role: SchoolRole.PARENT,
+        },
+      });
+
+      await tx.parentStudentLink.create({
+        data: {
+          schoolId: studentProfile.schoolId,
+          parentUserId: userId,
+          studentProfileId: studentProfile.id,
+          relation: dto.relation?.trim() || 'ولي أمر',
+        },
+      });
+
+      await tx.studentProfile.update({
+        where: { id: studentProfile.id },
+        data: { inviteUsesCount: { increment: 1 } },
+      });
+    });
+
+    return this.buildUserContext(userId);
+  }
+
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const valid = await bcrypt.compare(dto.currentPassword, user.passwordHash);
+    if (!valid) {
+      throw new BadRequestException('Current password is incorrect');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash, mustChangePassword: false },
+    });
+
+    return { success: true };
+  }
+
+  async getMe(userId: string) {
+    return this.buildUserContext(userId);
+  }
+
+  private signToken(user: {
+    id: string;
+    username: string;
+    fullName: string;
+    isSuperAdmin: boolean;
+  }) {
+    return this.jwtService.sign({
+      sub: user.id,
+      username: user.username,
+      fullName: user.fullName,
+      isSuperAdmin: user.isSuperAdmin,
+    });
+  }
+
+  async buildUserContext(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        isSuperAdmin: true,
+        mustChangePassword: true,
+        memberships: {
+          where: { isActive: true, school: { isActive: true } },
+          include: {
+            roles: true,
+            school: {
+              include: {
+                modules: {
+                  where: { isActive: true },
+                  select: { moduleKey: true, expiresAt: true },
+                },
+              },
+            },
+          },
+        },
+        studentProfile: {
+          include: {
+            classroom: {
+              include: { grade: true },
+            },
+          },
+        },
+        parentLinks: {
+          include: {
+            studentProfile: {
+              include: {
+                user: { select: { id: true, fullName: true, username: true } },
+                classroom: { include: { grade: true } },
+                school: { select: { id: true, name: true, code: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const now = new Date();
+    const memberships = user.memberships.map((m) => ({
+      id: m.id,
+      schoolId: m.schoolId,
+      schoolName: m.school.name,
+      schoolCode: m.school.code,
+      roles: m.roles.map((r) => r.role),
+      activeModules: m.school.modules
+        .filter((mod) => !mod.expiresAt || mod.expiresAt > now)
+        .map((mod) => mod.moduleKey),
+    }));
+
+    return {
+      user: {
+        id: user.id,
+        username: user.username,
+        fullName: user.fullName,
+        isSuperAdmin: user.isSuperAdmin,
+        mustChangePassword: user.mustChangePassword,
+      },
+      memberships,
+      studentProfile: user.studentProfile,
+      children: user.parentLinks.map((link) => ({
+        linkId: link.id,
+        relation: link.relation,
+        studentProfileId: link.studentProfile.id,
+        academicCode: link.studentProfile.academicCode,
+        fullName: link.studentProfile.user.fullName,
+        school: link.studentProfile.school,
+        classroom: link.studentProfile.classroom,
+      })),
+    };
+  }
+}

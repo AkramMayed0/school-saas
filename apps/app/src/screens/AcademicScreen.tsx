@@ -1,0 +1,499 @@
+import React, { useMemo, useState } from 'react';
+import {
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { appFetch } from '../api';
+import { COLORS, sharedStyles } from '../theme';
+
+export interface HomeworkSubmissionItem {
+  id: string;
+  content: string;
+  grade?: number | null;
+  feedback?: string | null;
+  submittedAt: string;
+  studentProfile: { id: string };
+}
+
+export interface AppHomeworkItem {
+  id: string;
+  title: string;
+  description: string;
+  dueDate?: string | null;
+  submissions?: HomeworkSubmissionItem[];
+}
+
+export interface AppGradeItem {
+  id: string;
+  subjectName: string;
+  term: string;
+  score: string | number;
+  maxScore: string | number;
+}
+
+export interface AppTimetableSlot {
+  id: string;
+  dayOfWeek: string | number;
+  startTime: string;
+  endTime?: string;
+  teacherName?: string | null;
+  subject: { name: string };
+}
+
+const DAYS_AR = ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء'];
+const DAY_MAP: Record<string, number> = {
+  SATURDAY: 0,
+  SUNDAY: 1,
+  MONDAY: 2,
+  TUESDAY: 3,
+  WEDNESDAY: 4,
+};
+
+export function AcademicScreen({
+  token,
+  schoolId,
+  studentProfileId,
+  isStudent,
+  homeworks,
+  grades,
+  timetable,
+  onRefresh,
+}: {
+  token: string;
+  schoolId: string;
+  studentProfileId?: string;
+  isStudent: boolean;
+  homeworks: AppHomeworkItem[];
+  grades: AppGradeItem[];
+  timetable: AppTimetableSlot[];
+  onRefresh: () => void;
+}) {
+  const [subTab, setSubTab] = useState<'homework' | 'grades' | 'timetable'>('homework');
+  const [selectedDay, setSelectedDay] = useState<number>(0);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const gradeAverage = useMemo(() => {
+    if (grades.length === 0) return 0;
+    const totalScore = grades.reduce((s, g) => s + Number(g.score), 0);
+    const totalMax = grades.reduce((s, g) => s + Number(g.maxScore || 0), 0);
+    return totalMax > 0 ? Math.round((totalScore / totalMax) * 100) : 0;
+  }, [grades]);
+
+  const daySlots = useMemo(() => {
+    return timetable
+      .filter((slot) => {
+        const idx =
+          typeof slot.dayOfWeek === 'number'
+            ? slot.dayOfWeek
+            : (DAY_MAP[String(slot.dayOfWeek).toUpperCase()] ?? -1);
+        return idx === selectedDay;
+      })
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }, [timetable, selectedDay]);
+
+  async function submitHomework(homeworkId: string) {
+    const content = drafts[homeworkId]?.trim();
+    if (!content) return;
+    setSubmittingId(homeworkId);
+    setError('');
+    setNotice('');
+    try {
+      await appFetch(`/homework/${homeworkId}/submit`, {
+        method: 'POST',
+        token,
+        schoolId,
+        body: JSON.stringify({ content }),
+      });
+      setDrafts((prev) => ({ ...prev, [homeworkId]: '' }));
+      setNotice('تم تسليم الواجب بنجاح ✓');
+      onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر تسليم الواجب');
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
+  return (
+    <View>
+      {/* Sub-Tabs */}
+      <View style={styles.subTabRow}>
+        {(
+          [
+            { id: 'homework', label: `الواجبات (${homeworks.length})` },
+            { id: 'grades', label: `الدرجات (${grades.length})` },
+            { id: 'timetable', label: 'الجدول' },
+          ] as const
+        ).map((t) => (
+          <TouchableOpacity
+            key={t.id}
+            style={[styles.subTabBtn, subTab === t.id && styles.subTabBtnActive]}
+            onPress={() => setSubTab(t.id)}
+          >
+            <Text
+              style={[styles.subTabText, subTab === t.id && styles.subTabTextActive]}
+            >
+              {t.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {error ? <Text style={sharedStyles.errorBox}>{error}</Text> : null}
+      {notice ? <Text style={styles.noticeBox}>{notice}</Text> : null}
+
+      {/* Homework View */}
+      {subTab === 'homework' && (
+        <View>
+          {homeworks.length === 0 ? (
+            <Text style={sharedStyles.emptyText}>لا توجد واجبات مسندة حالياً.</Text>
+          ) : (
+            homeworks.map((hw) => {
+              const mySub = studentProfileId
+                ? hw.submissions?.find((s) => s.studentProfile.id === studentProfileId)
+                : undefined;
+              return (
+                <View key={hw.id} style={sharedStyles.card}>
+                  <View style={styles.hwHeader}>
+                    <Text
+                      style={[
+                        styles.statusBadge,
+                        mySub ? styles.statusDone : styles.statusPending,
+                      ]}
+                    >
+                      {mySub ? 'تم التسليم ✓' : 'مطلوب'}
+                    </Text>
+                    <Text style={sharedStyles.cardTitle}>{hw.title}</Text>
+                  </View>
+
+                  <Text style={sharedStyles.cardSub}>{hw.description}</Text>
+
+                  {hw.dueDate && (
+                    <Text style={styles.dueText}>
+                      آخر موعد: {hw.dueDate.slice(0, 10)}
+                    </Text>
+                  )}
+
+                  {mySub && (
+                    <View style={styles.subBox}>
+                      <Text style={styles.subLabel}>إجابتك المسلمة:</Text>
+                      <Text style={styles.subContent}>{mySub.content}</Text>
+                      {mySub.grade !== null && mySub.grade !== undefined && (
+                        <Text style={styles.gradeLine}>
+                          التقييم: {mySub.grade}
+                          {mySub.feedback ? ` — ${mySub.feedback}` : ''}
+                        </Text>
+                      )}
+                    </View>
+                  )}
+
+                  {isStudent && (
+                    <View style={styles.submitBox}>
+                      <TextInput
+                        style={[sharedStyles.input, { marginBottom: 6 }]}
+                        placeholder={mySub ? 'تعديل الإجابة...' : 'اكتب إجابتك هنا...'}
+                        placeholderTextColor={COLORS.muted}
+                        value={drafts[hw.id] ?? ''}
+                        onChangeText={(txt) =>
+                          setDrafts((prev) => ({ ...prev, [hw.id]: txt }))
+                        }
+                      />
+                      <TouchableOpacity
+                        style={sharedStyles.primaryBtn}
+                        disabled={submittingId === hw.id}
+                        onPress={() => submitHomework(hw.id)}
+                      >
+                        <Text style={sharedStyles.primaryBtnText}>
+                          {submittingId === hw.id
+                            ? 'جاري الإرسال...'
+                            : mySub
+                              ? 'تحديث التسليم'
+                              : 'تسليم الواجب'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              );
+            })
+          )}
+        </View>
+      )}
+
+      {/* Grades View */}
+      {subTab === 'grades' && (
+        <View>
+          {grades.length > 0 && (
+            <View style={styles.avgBanner}>
+              <Text style={styles.avgValue}>{gradeAverage}%</Text>
+              <Text style={styles.avgLabel}>المعدل العام في المواد المرصودة</Text>
+            </View>
+          )}
+
+          {grades.length === 0 ? (
+            <Text style={sharedStyles.emptyText}>لا توجد درجات مسجلة بعد.</Text>
+          ) : (
+            grades.map((g) => {
+              const pct = Math.round(
+                (Number(g.score) / Number(g.maxScore || 1)) * 100,
+              );
+              return (
+                <View key={g.id} style={styles.gradeRow}>
+                  <View style={styles.pctPill}>
+                    <Text style={styles.pctText}>{pct}%</Text>
+                  </View>
+                  <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                    <Text style={sharedStyles.cardTitle}>{g.subjectName}</Text>
+                    <Text style={sharedStyles.cardSub}>
+                      {g.term} · {g.score} / {g.maxScore}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </View>
+      )}
+
+      {/* Timetable View */}
+      {subTab === 'timetable' && (
+        <View>
+          <View style={styles.dayRow}>
+            {DAYS_AR.map((dayName, idx) => (
+              <TouchableOpacity
+                key={dayName}
+                style={[styles.dayPill, selectedDay === idx && styles.dayPillActive]}
+                onPress={() => setSelectedDay(idx)}
+              >
+                <Text
+                  style={[
+                    styles.dayPillText,
+                    selectedDay === idx && styles.dayPillTextActive,
+                  ]}
+                >
+                  {dayName}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {daySlots.length === 0 ? (
+            <Text style={sharedStyles.emptyText}>
+              لا توجد حصص مسجلة ليوم {DAYS_AR[selectedDay]}.
+            </Text>
+          ) : (
+            daySlots.map((slot) => (
+              <View key={slot.id} style={styles.slotCard}>
+                <Text style={styles.slotTime}>
+                  {slot.startTime}
+                  {slot.endTime ? ` - ${slot.endTime}` : ''}
+                </Text>
+                <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                  <Text style={sharedStyles.cardTitle}>{slot.subject.name}</Text>
+                  <Text style={sharedStyles.cardSub}>
+                    {slot.teacherName || 'معلم المادة'}
+                  </Text>
+                </View>
+              </View>
+            ))
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  subTabRow: {
+    flexDirection: 'row-reverse',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 6,
+    backgroundColor: COLORS.surface,
+    padding: 3,
+    marginBottom: 12,
+    gap: 4,
+  },
+  subTabBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 4,
+    alignItems: 'center',
+  },
+  subTabBtnActive: {
+    backgroundColor: COLORS.selected,
+  },
+  subTabText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.muted,
+  },
+  subTabTextActive: {
+    color: COLORS.primary,
+  },
+  noticeBox: {
+    backgroundColor: COLORS.selected,
+    color: COLORS.primary,
+    padding: 8,
+    borderRadius: 4,
+    fontSize: 12,
+    marginBottom: 10,
+    textAlign: 'right',
+    fontWeight: '600',
+  },
+  hwHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  statusBadge: {
+    fontSize: 10,
+    fontWeight: '700',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  statusDone: {
+    backgroundColor: '#ECFDF5',
+    color: '#065F46',
+  },
+  statusPending: {
+    backgroundColor: '#FEF3C7',
+    color: '#92400E',
+  },
+  dueText: {
+    fontSize: 11,
+    color: COLORS.accent,
+    marginTop: 4,
+    textAlign: 'right',
+    fontWeight: '600',
+  },
+  subBox: {
+    marginTop: 8,
+    padding: 8,
+    backgroundColor: COLORS.bg,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  subLabel: {
+    fontSize: 11,
+    color: COLORS.muted,
+    textAlign: 'right',
+  },
+  subContent: {
+    fontSize: 12,
+    color: COLORS.text,
+    textAlign: 'right',
+    marginTop: 2,
+  },
+  gradeLine: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+    textAlign: 'right',
+    marginTop: 4,
+  },
+  submitBox: {
+    marginTop: 10,
+  },
+  avgBanner: {
+    backgroundColor: COLORS.selected,
+    borderWidth: 1,
+    borderColor: COLORS.primary + '33',
+    borderRadius: 6,
+    padding: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  avgLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.primary,
+  },
+  avgValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  gradeRow: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 6,
+    padding: 12,
+    marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  pctPill: {
+    backgroundColor: COLORS.selected,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 4,
+  },
+  pctText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  dayRow: {
+    flexDirection: 'row-reverse',
+    gap: 6,
+    marginBottom: 10,
+  },
+  dayPill: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+  },
+  dayPillActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  dayPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.muted,
+  },
+  dayPillTextActive: {
+    color: '#FFFFFF',
+  },
+  slotCard: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 6,
+    padding: 12,
+    marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  slotTime: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.primary,
+    backgroundColor: COLORS.selected,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 4,
+  },
+});

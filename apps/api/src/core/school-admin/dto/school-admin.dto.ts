@@ -1,0 +1,364 @@
+import { Type } from 'class-transformer';
+import {
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import { SchoolRole, StudentStatus } from '@prisma/client';
+
+export class CreateAcademicYearDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsBoolean()
+  @IsOptional()
+  isCurrent?: boolean;
+}
+
+export class CreateGradeDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsInt()
+  @IsOptional()
+  order?: number;
+}
+
+export class CreateClassroomDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  gradeId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  academicYearId!: string;
+
+  @IsString()
+  @IsOptional()
+  homeroomTeacherId?: string;
+
+  @IsString()
+  @IsOptional()
+  homeroomTeacherName?: string;
+}
+
+export class UpdateClassroomDto {
+  @IsString()
+  @IsOptional()
+  name?: string;
+
+  @IsString()
+  @IsOptional()
+  gradeId?: string;
+
+  @IsString()
+  @IsOptional()
+  homeroomTeacherId?: string | null;
+
+  @IsString()
+  @IsOptional()
+  homeroomTeacherName?: string | null;
+}
+
+export class CreateStaffDto {
+  @IsString()
+  @IsNotEmpty()
+  fullName!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(3)
+  username!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(6)
+  password!: string;
+
+  @IsArray()
+  @IsEnum(SchoolRole, { each: true })
+  roles!: SchoolRole[];
+
+  // Optional flexible supervisor scope
+  @IsBoolean()
+  @IsOptional()
+  allClassrooms?: boolean;
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  gradeIds?: string[];
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  classroomIds?: string[];
+}
+
+export class CreateStudentDto {
+  @IsString()
+  @IsNotEmpty()
+  fullName!: string;
+
+  @IsString()
+  @IsOptional()
+  academicCode?: string;
+
+  @IsString()
+  @IsOptional()
+  classroomId?: string;
+
+  @IsInt()
+  @IsOptional()
+  inviteMaxUses?: number;
+
+  @IsString()
+  @IsOptional()
+  birthDate?: string;
+
+  @IsString()
+  @IsOptional()
+  district?: string;
+
+  @IsString()
+  @IsOptional()
+  address?: string;
+
+  @IsString()
+  @IsOptional()
+  studentPhone?: string;
+
+  @IsString()
+  @IsOptional()
+  guardianPhone?: string;
+}
+
+export class UpdateStudentDto {
+  @IsString()
+  @IsOptional()
+  fullName?: string;
+
+  @IsString()
+  @IsOptional()
+  classroomId?: string | null;
+
+  @IsBoolean()
+  @IsOptional()
+  isActive?: boolean;
+
+  @IsString()
+  @IsOptional()
+  birthDate?: string | null;
+
+  @IsString()
+  @IsOptional()
+  district?: string | null;
+
+  @IsString()
+  @IsOptional()
+  address?: string | null;
+
+  @IsString()
+  @IsOptional()
+  studentPhone?: string | null;
+
+  @IsString()
+  @IsOptional()
+  guardianPhone?: string | null;
+
+  @IsEnum(StudentStatus)
+  @IsOptional()
+  status?: StudentStatus;
+
+  @IsString()
+  @IsOptional()
+  graduatedYear?: string | null;
+}
+
+export class RolloverAcademicYearDto {
+  @IsString()
+  @IsNotEmpty()
+  sourceYearId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  newYearName!: string;
+
+  @IsBoolean()
+  @IsOptional()
+  copyClassrooms?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  promoteStudents?: boolean;
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  repeatStudentIds?: string[];
+}
+
+export class BulkStudentItemDto {
+  @IsString()
+  @IsNotEmpty()
+  fullName!: string;
+
+  @IsString()
+  @IsOptional()
+  academicCode?: string;
+
+  @IsString()
+  @IsOptional()
+  classroomId?: string;
+
+  @IsString()
+  @IsOptional()
+  birthDate?: string;
+
+  @IsString()
+  @IsOptional()
+  district?: string;
+
+  @IsString()
+  @IsOptional()
+  address?: string;
+
+  @IsString()
+  @IsOptional()
+  studentPhone?: string;
+
+  @IsString()
+  @IsOptional()
+  guardianPhone?: string;
+}
+
+export class BulkImportStudentsDto {
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BulkStudentItemDto)
+  students!: BulkStudentItemDto[];
+}
+
+export class ResetStudentPasswordDto {
+  @IsString()
+  @IsOptional()
+  newPassword?: string;
+}
+
+export class UpdateStaffDto {
+  @IsString()
+  @IsOptional()
+  fullName?: string;
+
+  @IsArray()
+  @IsEnum(SchoolRole, { each: true })
+  @IsOptional()
+  roles?: SchoolRole[];
+
+  @IsBoolean()
+  @IsOptional()
+  isActive?: boolean;
+}
+
+export class CreateSubjectDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsString()
+  @IsOptional()
+  code?: string;
+}
+
+export class CreateTimetableSlotDto {
+  @IsString()
+  @IsNotEmpty()
+  classroomId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  subjectId!: string;
+
+  @IsString()
+  @IsOptional()
+  teacherUserId?: string;
+
+  @IsString()
+  @IsOptional()
+  teacherName?: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(6)
+  dayOfWeek!: number;
+
+  @IsString()
+  @IsNotEmpty()
+  startTime!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  endTime!: string;
+
+  @IsString()
+  @IsOptional()
+  room?: string;
+}
+
+export class UpdateTimetableSlotDto {
+  @IsString()
+  @IsOptional()
+  subjectId?: string;
+
+  @IsString()
+  @IsOptional()
+  teacherName?: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(6)
+  @IsOptional()
+  dayOfWeek?: number;
+
+  @IsString()
+  @IsOptional()
+  startTime?: string;
+
+  @IsString()
+  @IsOptional()
+  endTime?: string;
+
+  @IsString()
+  @IsOptional()
+  room?: string;
+}
+
+export class UpdateClassroomPeriodsDto {
+  @IsString()
+  @IsNotEmpty()
+  periodsJson!: string;
+}
+
+export class SwapTimetableSlotsDto {
+  @IsString()
+  @IsNotEmpty()
+  slotAId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  slotBId!: string;
+}

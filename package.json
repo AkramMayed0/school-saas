@@ -1,0 +1,11 @@
+{
+  "name": "school-saas",
+  "private": true,
+  "scripts": {
+    "dev:api": "pnpm --filter @school-saas/api start:dev",
+    "dev:admin": "pnpm --filter @school-saas/admin-web dev",
+    "dev:app": "pnpm --filter @school-saas/app start",
+    "db:generate": "pnpm --filter @school-saas/api prisma generate",
+    "db:push": "pnpm --filter @school-saas/api prisma db push"
+  }
+}

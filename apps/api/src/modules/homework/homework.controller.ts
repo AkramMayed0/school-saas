@@ -1,0 +1,185 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { ModuleKey, SchoolRole } from '@prisma/client';
+import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
+import { RequireModule } from '../../core/decorators/require-module.decorator';
+import { Roles } from '../../core/decorators/roles.decorator';
+import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
+import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
+import { RolesGuard } from '../../core/guards/roles.guard';
+import {
+  CreateExamGradeDto,
+  CreateHomeworkDto,
+  GradeSubmissionDto,
+  SubmitHomeworkDto,
+  UpdateExamGradeDto,
+  UpdateHomeworkDto,
+} from './dto/homework.dto';
+import { HomeworkService } from './homework.service';
+
+@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard)
+@RequireModule(ModuleKey.HOMEWORK)
+@Roles(
+  SchoolRole.SCHOOL_ADMIN,
+  SchoolRole.VICE_PRINCIPAL,
+  SchoolRole.SUPERVISOR,
+  SchoolRole.TEACHER,
+  SchoolRole.PARENT,
+  SchoolRole.STUDENT,
+)
+@Controller('homework')
+export class HomeworkController {
+  constructor(private readonly homeworkService: HomeworkService) {}
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Post()
+  createHomework(
+    @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
+    @Body() dto: CreateHomeworkDto,
+  ) {
+    return this.homeworkService.createHomework(req.schoolId, user.userId, dto);
+  }
+
+  @Get('classroom/:classroomId')
+  listClassroomHomework(
+    @Req() req: { schoolId: string },
+    @Param('classroomId') classroomId: string,
+  ) {
+    return this.homeworkService.listClassroomHomework(req.schoolId, classroomId);
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Patch(':homeworkId')
+  updateHomework(
+    @Req() req: { schoolId: string },
+    @Param('homeworkId') homeworkId: string,
+    @Body() dto: UpdateHomeworkDto,
+  ) {
+    return this.homeworkService.updateHomework(req.schoolId, homeworkId, dto);
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Delete(':homeworkId')
+  deleteHomework(
+    @Req() req: { schoolId: string },
+    @Param('homeworkId') homeworkId: string,
+  ) {
+    return this.homeworkService.deleteHomework(req.schoolId, homeworkId);
+  }
+
+  @Roles(SchoolRole.STUDENT)
+  @Post(':homeworkId/submit')
+  submitHomework(
+    @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
+    @Param('homeworkId') homeworkId: string,
+    @Body() dto: SubmitHomeworkDto,
+  ) {
+    return this.homeworkService.submitHomework(
+      req.schoolId,
+      homeworkId,
+      user.userId,
+      dto,
+    );
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Patch('submissions/:submissionId/grade')
+  gradeSubmission(
+    @Req() req: { schoolId: string },
+    @Param('submissionId') submissionId: string,
+    @Body() dto: GradeSubmissionDto,
+  ) {
+    return this.homeworkService.gradeSubmission(req.schoolId, submissionId, dto);
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Post('grades')
+  createExamGrade(
+    @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
+    @Body() dto: CreateExamGradeDto,
+  ) {
+    return this.homeworkService.createExamGrade(req.schoolId, user.userId, dto);
+  }
+
+  @Get('grades/student/:studentProfileId')
+  getStudentGrades(
+    @Req() req: { schoolId: string },
+    @Param('studentProfileId') studentProfileId: string,
+  ) {
+    return this.homeworkService.getStudentGrades(req.schoolId, studentProfileId);
+  }
+
+  @Get('grades/classroom/:classroomId')
+  getClassroomGrades(
+    @Req() req: { schoolId: string },
+    @Param('classroomId') classroomId: string,
+  ) {
+    return this.homeworkService.getClassroomGrades(req.schoolId, classroomId);
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Patch('grades/:gradeId')
+  updateExamGrade(
+    @Req() req: { schoolId: string },
+    @Param('gradeId') gradeId: string,
+    @Body() dto: UpdateExamGradeDto,
+  ) {
+    return this.homeworkService.updateExamGrade(req.schoolId, gradeId, dto);
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Delete('grades/:gradeId')
+  deleteExamGrade(
+    @Req() req: { schoolId: string },
+    @Param('gradeId') gradeId: string,
+  ) {
+    return this.homeworkService.deleteExamGrade(req.schoolId, gradeId);
+  }
+}

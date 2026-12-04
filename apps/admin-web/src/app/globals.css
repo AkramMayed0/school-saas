@@ -1,0 +1,35 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: #204D3B;
+  --color-primary-hover: #163B2D;
+  --color-accent: #B49A65;
+  --color-bg: #F7F7F3;
+  --color-surface: #FFFFFF;
+  --color-text: #222824;
+  --color-text-secondary: #687169;
+  --color-border: #E0E3DD;
+  --color-selected: #E9F0EA;
+}
+
+html,
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  border-color: var(--color-border);
+}
+
+/* Subtle 1px focus ring for accessibility */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
