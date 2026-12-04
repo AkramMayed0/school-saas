@@ -10,8 +10,10 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { BlurView, type BlurViewProps } from 'expo-blur';
 import { COLORS } from '../theme';
+
+const SafeBlurView = BlurView as unknown as React.ComponentType<BlurViewProps>;
 
 export interface SheetAction {
   label: string;
@@ -103,7 +105,7 @@ export function MessageActionSheet({
 
   return (
     <View style={styles.overlay}>
-      <BlurView
+      <SafeBlurView
         intensity={95}
         tint="light"
         experimentalBlurMethod="dimezisBlurView"
