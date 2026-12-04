@@ -29,6 +29,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client & Validate Schema
+        env:
+          DATABASE_URL: mysql://ci:ci@localhost:3306/school_saas
         run: |
           pnpm --filter @school-saas/api prisma:generate
           pnpm --filter @school-saas/api exec prisma validate
