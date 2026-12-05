@@ -210,20 +210,25 @@ export class GroupsService {
     );
   }
 
-  async markGroupRead(schoolId: string, groupId: string, userId: string) {
-    const group = await this.prisma.group.findFirst({
-      where: { id: groupId, schoolId },
-      select: { id: true },
-    });
-    if (!group) {
-      throw new NotFoundException('Group not found');
-    }
+  async markGroupRead(
+    schoolId: string,
+    groupId: string,
+    userId: string,
+    schoolRoles: SchoolRole[],
+  ) {
+    const member = await this.ensureGroupAccess(
+      schoolId,
+      groupId,
+      userId,
+      schoolRoles,
+    );
     const now = new Date();
-    await this.prisma.groupMember.upsert({
-      where: { groupId_userId: { groupId, userId } },
-      update: { lastReadAt: now },
-      create: { groupId, userId, canPost: false, lastReadAt: now },
-    });
+    if (member) {
+      await this.prisma.groupMember.update({
+        where: { id: member.id },
+        data: { lastReadAt: now },
+      });
+    }
     return { ok: true, lastReadAt: now };
   }
 
@@ -349,13 +354,13 @@ export class GroupsService {
     return { success: true };
   }
 
-  async listMembers(schoolId: string, groupId: string) {
-    const group = await this.prisma.group.findFirst({
-      where: { id: groupId, schoolId },
-    });
-    if (!group) {
-      throw new NotFoundException('Group not found');
-    }
+  async listMembers(
+    schoolId: string,
+    groupId: string,
+    userId: string,
+    schoolRoles: SchoolRole[],
+  ) {
+    await this.ensureGroupAccess(schoolId, groupId, userId, schoolRoles);
     return this.prisma.groupMember.findMany({
       where: { groupId },
       include: {

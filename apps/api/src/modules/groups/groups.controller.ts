@@ -85,17 +85,31 @@ export class GroupsController {
   }
 
   @Get(':groupId/members')
-  listMembers(@Req() req: { schoolId: string }, @Param('groupId') groupId: string) {
-    return this.groupsService.listMembers(req.schoolId, groupId);
+  listMembers(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+    @Param('groupId') groupId: string,
+  ) {
+    return this.groupsService.listMembers(
+      req.schoolId,
+      groupId,
+      user.userId,
+      req.schoolRoles,
+    );
   }
 
   @Post(':groupId/read')
   markGroupRead(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @Param('groupId') groupId: string,
     @CurrentUser() user: AuthUserPayload,
   ) {
-    return this.groupsService.markGroupRead(req.schoolId, groupId, user.userId);
+    return this.groupsService.markGroupRead(
+      req.schoolId,
+      groupId,
+      user.userId,
+      req.schoolRoles,
+    );
   }
 
   @Patch(':groupId/members/:userId')
