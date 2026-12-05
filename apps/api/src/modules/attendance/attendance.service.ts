@@ -4,7 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { AttendanceRecord, AttendanceStatus } from '@prisma/client';
+import { AttendanceRecord, AttendanceStatus, SchoolRole } from '@prisma/client';
+import { AccessScopeService } from '../../core/access-scope/access-scope.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateBehaviorNoteDto,
@@ -16,19 +17,21 @@ export class AttendanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly accessScope: AccessScopeService,
   ) {}
 
   async recordAttendance(
     schoolId: string,
     recordedById: string,
+    roles: SchoolRole[],
     dto: RecordAttendanceDto,
   ) {
-    const classroom = await this.prisma.classroom.findFirst({
-      where: { id: dto.classroomId, schoolId },
-    });
-    if (!classroom) {
-      throw new BadRequestException('Invalid classroomId for this school');
-    }
+    await this.accessScope.assertCanAccessClassroom(
+      schoolId,
+      recordedById,
+      roles,
+      dto.classroomId,
+    );
 
     const dateObj = new Date(dto.date);
     const dateStr = dateObj.toISOString().slice(0, 10);
@@ -81,9 +84,17 @@ export class AttendanceService {
 
   async getClassroomAttendance(
     schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
     classroomId: string,
     date?: string,
   ) {
+    await this.accessScope.assertCanAccessClassroom(
+      schoolId,
+      userId,
+      roles,
+      classroomId,
+    );
     return this.prisma.attendanceRecord.findMany({
       where: {
         schoolId,
@@ -99,13 +110,18 @@ export class AttendanceService {
     });
   }
 
-  async getStudentAttendance(schoolId: string, studentProfileId: string) {
-    const student = await this.prisma.studentProfile.findFirst({
-      where: { id: studentProfileId, schoolId },
-    });
-    if (!student) {
-      throw new NotFoundException('Student not found');
-    }
+  async getStudentAttendance(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    studentProfileId: string,
+  ) {
+    await this.accessScope.assertCanAccessStudent(
+      schoolId,
+      userId,
+      roles,
+      studentProfileId,
+    );
 
     const [attendance, behaviorNotes] = await Promise.all([
       this.prisma.attendanceRecord.findMany({
@@ -124,14 +140,15 @@ export class AttendanceService {
   async createBehaviorNote(
     schoolId: string,
     recordedById: string,
+    roles: SchoolRole[],
     dto: CreateBehaviorNoteDto,
   ) {
-    const student = await this.prisma.studentProfile.findFirst({
-      where: { id: dto.studentProfileId, schoolId },
-    });
-    if (!student) {
-      throw new NotFoundException('Student not found in this school');
-    }
+    await this.accessScope.assertCanAccessStudent(
+      schoolId,
+      recordedById,
+      roles,
+      dto.studentProfileId,
+    );
 
     return this.prisma.behaviorNote.create({
       data: {

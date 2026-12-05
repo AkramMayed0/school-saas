@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { EventEmitterModule } from '@nestjs/event-emitter';
+import { AccessScopeModule } from './core/access-scope/access-scope.module';
 import { AuthModule } from './core/auth/auth.module';
 import { SchoolAdminModule } from './core/school-admin/school-admin.module';
 import { TenantsModule } from './core/tenants/tenants.module';
@@ -15,6 +16,7 @@ import { PrismaModule } from './prisma/prisma.module';
   imports: [
     EventEmitterModule.forRoot(),
     PrismaModule,
+    AccessScopeModule,
     AuthModule,
     TenantsModule,
     SchoolAdminModule,

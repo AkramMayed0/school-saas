@@ -43,11 +43,16 @@ export class AttendanceController {
   )
   @Post('record')
   recordAttendance(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
     @Body() dto: RecordAttendanceDto,
   ) {
-    return this.attendanceService.recordAttendance(req.schoolId, user.userId, dto);
+    return this.attendanceService.recordAttendance(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      dto,
+    );
   }
 
   @Roles(
@@ -58,12 +63,15 @@ export class AttendanceController {
   )
   @Get('classroom/:classroomId')
   getClassroomAttendance(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('classroomId') classroomId: string,
     @Query('date') date?: string,
   ) {
     return this.attendanceService.getClassroomAttendance(
       req.schoolId,
+      user.userId,
+      req.schoolRoles,
       classroomId,
       date,
     );
@@ -71,11 +79,14 @@ export class AttendanceController {
 
   @Get('student/:studentProfileId')
   getStudentAttendance(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('studentProfileId') studentProfileId: string,
   ) {
     return this.attendanceService.getStudentAttendance(
       req.schoolId,
+      user.userId,
+      req.schoolRoles,
       studentProfileId,
     );
   }
@@ -88,13 +99,14 @@ export class AttendanceController {
   )
   @Post('behavior')
   createBehaviorNote(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
     @Body() dto: CreateBehaviorNoteDto,
   ) {
     return this.attendanceService.createBehaviorNote(
       req.schoolId,
       user.userId,
+      req.schoolRoles,
       dto,
     );
   }

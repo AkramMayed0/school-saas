@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { InvoiceStatus } from '@prisma/client';
+import { InvoiceStatus, SchoolRole } from '@prisma/client';
+import { AccessScopeService } from '../../core/access-scope/access-scope.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateBulkInvoiceDto,
@@ -10,7 +11,10 @@ import {
 
 @Injectable()
 export class FinanceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly accessScope: AccessScopeService,
+  ) {}
 
   async createInvoice(schoolId: string, dto: CreateInvoiceDto) {
     const student = await this.prisma.studentProfile.findFirst({
@@ -117,7 +121,18 @@ export class FinanceService {
     });
   }
 
-  async getStudentInvoices(schoolId: string, studentProfileId: string) {
+  async getStudentInvoices(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    studentProfileId: string,
+  ) {
+    await this.accessScope.assertCanAccessStudent(
+      schoolId,
+      userId,
+      roles,
+      studentProfileId,
+    );
     return this.prisma.feeInvoice.findMany({
       where: { schoolId, studentProfileId },
       include: { payments: true },

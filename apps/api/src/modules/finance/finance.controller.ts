@@ -63,10 +63,16 @@ export class FinanceController {
 
   @Get('invoices/student/:studentProfileId')
   getStudentInvoices(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('studentProfileId') studentProfileId: string,
   ) {
-    return this.financeService.getStudentInvoices(req.schoolId, studentProfileId);
+    return this.financeService.getStudentInvoices(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      studentProfileId,
+    );
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
