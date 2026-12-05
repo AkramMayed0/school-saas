@@ -1,15 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { PrismaService } from '../../prisma/prisma.service';
+import { getJwtSecret } from '../config/security-config';
 import { AuthUserPayload } from '../decorators/current-user.decorator';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor() {
+  constructor(private readonly prisma: PrismaService) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: process.env.JWT_SECRET || 'dev-school-saas-super-secret-key',
+      secretOrKey: getJwtSecret(),
     });
   }
 
@@ -18,12 +20,35 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     username: string;
     fullName: string;
     isSuperAdmin: boolean;
+    tv?: number;
   }): Promise<AuthUserPayload> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        isSuperAdmin: true,
+        isActive: true,
+        mustChangePassword: true,
+        tokenVersion: true,
+      },
+    });
+
+    if (
+      !user ||
+      !user.isActive ||
+      (payload.tv ?? 0) !== user.tokenVersion
+    ) {
+      throw new UnauthorizedException('Session invalidated or account inactive');
+    }
+
     return {
-      userId: payload.sub,
-      username: payload.username,
-      fullName: payload.fullName,
-      isSuperAdmin: payload.isSuperAdmin,
+      userId: user.id,
+      username: user.username,
+      fullName: user.fullName,
+      isSuperAdmin: user.isSuperAdmin,
+      mustChangePassword: user.mustChangePassword,
     };
   }
 }

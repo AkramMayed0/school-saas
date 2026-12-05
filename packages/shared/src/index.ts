@@ -68,3 +68,5 @@ export const MODULE_CATALOG: ModuleMetadata[] = [
     descriptionAr: 'الفواتير، الأقساط، وتذكيرات الدفع',
   },
 ];
+
+export * from './dynamic-fields';

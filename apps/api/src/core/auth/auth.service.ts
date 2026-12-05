@@ -5,8 +5,9 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { SchoolRole } from '@prisma/client';
+import { CustomFieldEntity, SchoolRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   ActivateParentDto,
@@ -20,6 +21,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
+    private readonly customFieldsService: CustomFieldsService,
   ) {}
 
   async login(dto: LoginDto) {
@@ -217,12 +219,27 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(dto.newPassword, 10);
-    await this.prisma.user.update({
+    const updatedUser = await this.prisma.user.update({
       where: { id: userId },
-      data: { passwordHash, mustChangePassword: false },
+      data: {
+        passwordHash,
+        initialPassword: null,
+        mustChangePassword: false,
+        tokenVersion: { increment: 1 },
+      },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        isSuperAdmin: true,
+        tokenVersion: true,
+      },
     });
 
-    return { success: true };
+    return {
+      success: true,
+      accessToken: this.signToken(updatedUser),
+    };
   }
 
   async getMe(userId: string) {
@@ -234,12 +251,14 @@ export class AuthService {
     username: string;
     fullName: string;
     isSuperAdmin: boolean;
+    tokenVersion?: number;
   }) {
     return this.jwtService.sign({
       sub: user.id,
       username: user.username,
       fullName: user.fullName,
       isSuperAdmin: user.isSuperAdmin,
+      tv: user.tokenVersion ?? 0,
     });
   }
 
@@ -267,7 +286,19 @@ export class AuthService {
           },
         },
         studentProfile: {
-          include: {
+          select: {
+            id: true,
+            schoolId: true,
+            academicCode: true,
+            classroomId: true,
+            birthDate: true,
+            district: true,
+            address: true,
+            studentPhone: true,
+            guardianPhone: true,
+            status: true,
+            graduatedYear: true,
+            customFields: true,
             classroom: {
               include: { grade: true },
             },
@@ -303,6 +334,31 @@ export class AuthService {
         .map((mod) => mod.moduleKey),
     }));
 
+    let sanitizedStudentProfile:
+      | (Omit<NonNullable<typeof user.studentProfile>, 'customFields'> & {
+          customFields: Record<string, unknown> | null;
+        })
+      | null = null;
+
+    if (user.studentProfile) {
+      const studentFieldDefs = await this.prisma.customFieldDefinition.findMany({
+        where: {
+          schoolId: user.studentProfile.schoolId,
+          entityType: CustomFieldEntity.STUDENT,
+          isActive: true,
+        },
+        select: { key: true, visibility: true },
+      });
+      sanitizedStudentProfile = {
+        ...user.studentProfile,
+        customFields: this.customFieldsService.sanitizeCustomFieldsForRoles(
+          studentFieldDefs,
+          user.studentProfile.customFields,
+          [SchoolRole.STUDENT],
+        ),
+      };
+    }
+
     return {
       user: {
         id: user.id,
@@ -312,8 +368,16 @@ export class AuthService {
         mustChangePassword: user.mustChangePassword,
       },
       memberships,
-      studentProfile: user.studentProfile,
-      children: user.parentLinks.map((link) => ({
+      studentProfile: sanitizedStudentProfile,
+      children: user.parentLinks
+        .filter((link) =>
+          memberships.some(
+            (m) =>
+              m.schoolId === link.schoolId &&
+              m.roles.includes(SchoolRole.PARENT),
+          ),
+        )
+        .map((link) => ({
         linkId: link.id,
         relation: link.relation,
         studentProfileId: link.studentProfile.id,

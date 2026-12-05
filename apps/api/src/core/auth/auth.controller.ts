@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { AuthUserPayload, CurrentUser } from '../decorators/current-user.decorator';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RateLimit, RateLimitGuard } from '../guards/rate-limit.guard';
 import { AuthService } from './auth.service';
 import {
   ActivateParentDto,
@@ -13,11 +14,15 @@ import {
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(20, 60)
   @Post('login')
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(10, 60)
   @Post('activate-parent')
   activateParent(@Body() dto: ActivateParentDto) {
     return this.authService.activateParentWithCode(dto);

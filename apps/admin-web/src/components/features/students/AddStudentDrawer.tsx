@@ -5,11 +5,19 @@ import { Check, Copy } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { Locale } from '@/lib/design-tokens';
 import { Button, Drawer, ErrorBanner, Input, Select, Surface } from '@/components/ui';
+import {
+  CustomFieldDefinition,
+  DynamicFieldsForm,
+  getCoreFieldConfig,
+  SchoolFieldOverride,
+} from '@/components/features/settings/DynamicFieldsForm';
 
 export function AddStudentDrawer({
   open,
   schoolId,
   classrooms,
+  customFieldDefs = [],
+  fieldOverrides = [],
   locale,
   onClose,
   onCreated,
@@ -17,6 +25,8 @@ export function AddStudentDrawer({
   open: boolean;
   schoolId: string;
   classrooms: { id: string; name: string; grade: { name: string } }[];
+  customFieldDefs?: CustomFieldDefinition[];
+  fieldOverrides?: SchoolFieldOverride[];
   locale: Locale;
   onClose: () => void;
   onCreated: () => Promise<void>;
@@ -31,7 +41,20 @@ export function AddStudentDrawer({
   const [studentPhone, setStudentPhone] = useState('');
   const [classroomId, setClassroomId] = useState('');
   const [inviteMaxUses, setInviteMaxUses] = useState('2');
+  const [customFields, setCustomFields] = useState<Record<string, unknown>>({});
   const [loading, setLoading] = useState(false);
+
+  const birthCfg = getCoreFieldConfig(fieldOverrides, 'birthDate', 'تاريخ الميلاد', 'Date of Birth', isAr);
+  const districtCfg = getCoreFieldConfig(fieldOverrides, 'district', 'المنطقة / الحي', 'District / Area', isAr);
+  const addressCfg = getCoreFieldConfig(fieldOverrides, 'address', 'عنوان السكن', 'Residence Address', isAr);
+  const guardianPhoneCfg = getCoreFieldConfig(fieldOverrides, 'guardianPhone', 'رقم جوال ولي الأمر / الطوارئ', 'Guardian / Emergency Phone', isAr);
+  const studentPhoneCfg = getCoreFieldConfig(fieldOverrides, 'studentPhone', 'رقم جوال الطالب (إن وجد)', 'Student Phone (Optional)', isAr);
+  const showPersonalBox =
+    birthCfg.isVisible ||
+    districtCfg.isVisible ||
+    addressCfg.isVisible ||
+    guardianPhoneCfg.isVisible ||
+    studentPhoneCfg.isVisible;
   const [error, setError] = useState('');
   const [createdResult, setCreatedResult] = useState<{
     fullName: string;
@@ -65,6 +88,7 @@ export function AddStudentDrawer({
           studentPhone: studentPhone.trim() || undefined,
           classroomId: classroomId || undefined,
           inviteMaxUses: Number(inviteMaxUses) || 2,
+          customFields: Object.keys(customFields).length > 0 ? customFields : undefined,
         }),
       });
       setCreatedResult(res);
@@ -75,6 +99,7 @@ export function AddStudentDrawer({
       setAddress('');
       setGuardianPhone('');
       setStudentPhone('');
+      setCustomFields({});
       await onCreated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create student');
@@ -126,70 +151,102 @@ export function AddStudentDrawer({
           />
         </div>
 
-        <div className="p-3 rounded-[4px] border border-academic-border bg-academic-bg/40 space-y-2.5">
-          <div>
-            <p className="text-[12px] font-semibold text-academic-text">
-              {isAr ? 'بيانات الطالب والسكن والتواصل' : 'Student Personal & Contact Info'}
-            </p>
-            <p className="text-[11px] text-academic-muted">
-              {isAr
-                ? 'بيانات سجل المدرسة فقط (لا تُستخدم للدخول أو المراسلة)'
-                : 'School record fields only (not used for login or messaging)'}
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {showPersonalBox && (
+          <div className="p-3 rounded-[4px] border border-academic-border bg-academic-bg/40 space-y-2.5">
             <div>
-              <label className="block text-[12px] font-medium mb-1">
-                {isAr ? 'تاريخ الميلاد' : 'Date of Birth'}
-              </label>
-              <Input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
+              <p className="text-[12px] font-semibold text-academic-text">
+                {isAr ? 'بيانات الطالب والسكن والتواصل' : 'Student Personal & Contact Info'}
+              </p>
+              <p className="text-[11px] text-academic-muted">
+                {isAr
+                  ? 'بيانات سجل المدرسة فقط (لا تُستخدم للدخول أو المراسلة)'
+                  : 'School record fields only (not used for login or messaging)'}
+              </p>
             </div>
-            <div>
-              <label className="block text-[12px] font-medium mb-1">
-                {isAr ? 'المنطقة / الحي' : 'District / Area'}
-              </label>
-              <Input
-                placeholder={isAr ? 'مثال: حي النرجس' : 'District'}
-                value={district}
-                onChange={(e) => setDistrict(e.target.value)}
-              />
-            </div>
+            {(birthCfg.isVisible || districtCfg.isVisible) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {birthCfg.isVisible && (
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1">
+                      {birthCfg.label}{birthCfg.isRequired ? ' *' : ''}
+                    </label>
+                    <Input
+                      type="date"
+                      required={birthCfg.isRequired}
+                      value={birthDate}
+                      onChange={(e) => setBirthDate(e.target.value)}
+                    />
+                  </div>
+                )}
+                {districtCfg.isVisible && (
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1">
+                      {districtCfg.label}{districtCfg.isRequired ? ' *' : ''}
+                    </label>
+                    <Input
+                      required={districtCfg.isRequired}
+                      placeholder={isAr ? 'مثال: حي النرجس' : 'District'}
+                      value={district}
+                      onChange={(e) => setDistrict(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+            {addressCfg.isVisible && (
+              <div>
+                <label className="block text-[12px] font-medium mb-1">
+                  {addressCfg.label}{addressCfg.isRequired ? ' *' : ''}
+                </label>
+                <Input
+                  required={addressCfg.isRequired}
+                  placeholder={isAr ? 'الشارع، المعلم القريب، رقم المنزل...' : 'Street / Address'}
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                />
+              </div>
+            )}
+            {(guardianPhoneCfg.isVisible || studentPhoneCfg.isVisible) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {guardianPhoneCfg.isVisible && (
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1">
+                      {guardianPhoneCfg.label}{guardianPhoneCfg.isRequired ? ' *' : ''}
+                    </label>
+                    <Input
+                      type="tel"
+                      required={guardianPhoneCfg.isRequired}
+                      placeholder="05xxxxxxxx"
+                      value={guardianPhone}
+                      onChange={(e) => setGuardianPhone(e.target.value)}
+                    />
+                  </div>
+                )}
+                {studentPhoneCfg.isVisible && (
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1">
+                      {studentPhoneCfg.label}{studentPhoneCfg.isRequired ? ' *' : ''}
+                    </label>
+                    <Input
+                      type="tel"
+                      required={studentPhoneCfg.isRequired}
+                      placeholder="05xxxxxxxx"
+                      value={studentPhone}
+                      onChange={(e) => setStudentPhone(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <div>
-            <label className="block text-[12px] font-medium mb-1">
-              {isAr ? 'عنوان السكن' : 'Residence Address'}
-            </label>
-            <Input
-              placeholder={isAr ? 'الشارع، المعلم القريب، رقم المنزل...' : 'Street / Address'}
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
-              <label className="block text-[12px] font-medium mb-1">
-                {isAr ? 'رقم جوال ولي الأمر / الطوارئ' : 'Guardian / Emergency Phone'}
-              </label>
-              <Input
-                type="tel"
-                placeholder="05xxxxxxxx"
-                value={guardianPhone}
-                onChange={(e) => setGuardianPhone(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="block text-[12px] font-medium mb-1">
-                {isAr ? 'رقم جوال الطالب (إن وجد)' : 'Student Phone (Optional)'}
-              </label>
-              <Input
-                type="tel"
-                placeholder="05xxxxxxxx"
-                value={studentPhone}
-                onChange={(e) => setStudentPhone(e.target.value)}
-              />
-            </div>
-          </div>
-        </div>
+        )}
+
+        <DynamicFieldsForm
+          definitions={customFieldDefs}
+          values={customFields}
+          onChange={setCustomFields}
+          locale={locale}
+        />
 
         <div>
           <label className="block text-[12px] font-medium mb-1">

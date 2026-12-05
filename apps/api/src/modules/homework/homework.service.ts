@@ -29,7 +29,7 @@ export class HomeworkService {
     roles: SchoolRole[],
     dto: CreateHomeworkDto,
   ) {
-    await this.accessScope.assertCanAccessClassroom(
+    await this.accessScope.assertCanAccessStaffClassroom(
       schoolId,
       teacherId,
       roles,
@@ -64,7 +64,12 @@ export class HomeworkService {
       classroomId,
     );
 
-    const isStaff = this.accessScope.isStaff(roles);
+    const isStaff = await this.accessScope.hasStaffAccessToClassroom(
+      schoolId,
+      userId,
+      roles,
+      classroomId,
+    );
     const allowedStudentIds = isStaff
       ? null
       : new Set(
@@ -116,7 +121,7 @@ export class HomeworkService {
     if (!hw) {
       throw new NotFoundException('Homework not found');
     }
-    await this.accessScope.assertCanAccessClassroom(
+    await this.accessScope.assertCanAccessStaffClassroom(
       schoolId,
       userId,
       roles,
@@ -148,7 +153,7 @@ export class HomeworkService {
     if (!hw) {
       throw new NotFoundException('Homework not found');
     }
-    await this.accessScope.assertCanAccessClassroom(
+    await this.accessScope.assertCanAccessStaffClassroom(
       schoolId,
       userId,
       roles,
@@ -212,7 +217,7 @@ export class HomeworkService {
     if (!submission) {
       throw new NotFoundException('Submission not found');
     }
-    await this.accessScope.assertCanAccessClassroom(
+    await this.accessScope.assertCanAccessStaffClassroom(
       schoolId,
       userId,
       roles,
@@ -301,7 +306,7 @@ export class HomeworkService {
     roles: SchoolRole[],
     classroomId: string,
   ) {
-    await this.accessScope.assertCanAccessClassroom(
+    await this.accessScope.assertCanAccessStaffClassroom(
       schoolId,
       userId,
       roles,
