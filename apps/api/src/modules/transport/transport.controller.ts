@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ModuleKey, SchoolRole } from '@prisma/client';
+import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
 import { Roles } from '../../core/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
@@ -27,8 +28,15 @@ export class TransportController {
   constructor(private readonly transportService: TransportService) {}
 
   @Get('buses')
-  listBuses(@Req() req: { schoolId: string }) {
-    return this.transportService.listBuses(req.schoolId);
+  listBuses(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+  ) {
+    return this.transportService.listBuses(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+    );
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
@@ -89,9 +97,15 @@ export class TransportController {
 
   @Get('student/:studentProfileId/events')
   getStudentEvents(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('studentProfileId') studentProfileId: string,
   ) {
-    return this.transportService.getStudentBusEvents(req.schoolId, studentProfileId);
+    return this.transportService.getStudentBusEvents(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      studentProfileId,
+    );
   }
 }

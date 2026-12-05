@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SchoolRole } from '@prisma/client';
+import { AccessScopeService } from '../../core/access-scope/access-scope.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   AssignStudentToBusDto,
@@ -13,10 +15,18 @@ export class TransportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly accessScope: AccessScopeService,
   ) {}
 
-  async listBuses(schoolId: string) {
-    return this.prisma.bus.findMany({
+  async listBuses(schoolId: string, userId: string, roles: SchoolRole[]) {
+    const isStaff = this.accessScope.isStaff(roles);
+    const allowedStudentIds = isStaff
+      ? null
+      : new Set(
+          await this.accessScope.getNonStaffStudentIds(schoolId, userId, roles),
+        );
+
+    const buses = await this.prisma.bus.findMany({
       where: { schoolId },
       include: {
         _count: { select: { assignments: true, tripEvents: true } },
@@ -39,6 +49,17 @@ export class TransportService {
       },
       orderBy: { id: 'desc' },
     });
+
+    if (isStaff || !allowedStudentIds) {
+      return buses;
+    }
+
+    return buses.map((bus) => ({
+      ...bus,
+      assignments: bus.assignments.filter((assignment) =>
+        allowedStudentIds.has(assignment.studentProfileId),
+      ),
+    }));
   }
 
   async createBus(schoolId: string, dto: CreateBusDto) {
@@ -158,7 +179,18 @@ export class TransportService {
     return event;
   }
 
-  async getStudentBusEvents(schoolId: string, studentProfileId: string) {
+  async getStudentBusEvents(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    studentProfileId: string,
+  ) {
+    await this.accessScope.assertCanAccessStudent(
+      schoolId,
+      userId,
+      roles,
+      studentProfileId,
+    );
     return this.prisma.busTripEvent.findMany({
       where: {
         studentProfileId,

@@ -48,19 +48,30 @@ export class HomeworkController {
   )
   @Post()
   createHomework(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
     @Body() dto: CreateHomeworkDto,
   ) {
-    return this.homeworkService.createHomework(req.schoolId, user.userId, dto);
+    return this.homeworkService.createHomework(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      dto,
+    );
   }
 
   @Get('classroom/:classroomId')
   listClassroomHomework(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('classroomId') classroomId: string,
   ) {
-    return this.homeworkService.listClassroomHomework(req.schoolId, classroomId);
+    return this.homeworkService.listClassroomHomework(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      classroomId,
+    );
   }
 
   @Roles(
@@ -71,11 +82,18 @@ export class HomeworkController {
   )
   @Patch(':homeworkId')
   updateHomework(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('homeworkId') homeworkId: string,
     @Body() dto: UpdateHomeworkDto,
   ) {
-    return this.homeworkService.updateHomework(req.schoolId, homeworkId, dto);
+    return this.homeworkService.updateHomework(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      homeworkId,
+      dto,
+    );
   }
 
   @Roles(
@@ -86,10 +104,16 @@ export class HomeworkController {
   )
   @Delete(':homeworkId')
   deleteHomework(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('homeworkId') homeworkId: string,
   ) {
-    return this.homeworkService.deleteHomework(req.schoolId, homeworkId);
+    return this.homeworkService.deleteHomework(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      homeworkId,
+    );
   }
 
   @Roles(SchoolRole.STUDENT)
@@ -116,11 +140,18 @@ export class HomeworkController {
   )
   @Patch('submissions/:submissionId/grade')
   gradeSubmission(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('submissionId') submissionId: string,
     @Body() dto: GradeSubmissionDto,
   ) {
-    return this.homeworkService.gradeSubmission(req.schoolId, submissionId, dto);
+    return this.homeworkService.gradeSubmission(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      submissionId,
+      dto,
+    );
   }
 
   @Roles(
@@ -131,27 +162,50 @@ export class HomeworkController {
   )
   @Post('grades')
   createExamGrade(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
     @Body() dto: CreateExamGradeDto,
   ) {
-    return this.homeworkService.createExamGrade(req.schoolId, user.userId, dto);
+    return this.homeworkService.createExamGrade(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      dto,
+    );
   }
 
   @Get('grades/student/:studentProfileId')
   getStudentGrades(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('studentProfileId') studentProfileId: string,
   ) {
-    return this.homeworkService.getStudentGrades(req.schoolId, studentProfileId);
+    return this.homeworkService.getStudentGrades(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      studentProfileId,
+    );
   }
 
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
   @Get('grades/classroom/:classroomId')
   getClassroomGrades(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('classroomId') classroomId: string,
   ) {
-    return this.homeworkService.getClassroomGrades(req.schoolId, classroomId);
+    return this.homeworkService.getClassroomGrades(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      classroomId,
+    );
   }
 
   @Roles(
@@ -162,11 +216,18 @@ export class HomeworkController {
   )
   @Patch('grades/:gradeId')
   updateExamGrade(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('gradeId') gradeId: string,
     @Body() dto: UpdateExamGradeDto,
   ) {
-    return this.homeworkService.updateExamGrade(req.schoolId, gradeId, dto);
+    return this.homeworkService.updateExamGrade(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      gradeId,
+      dto,
+    );
   }
 
   @Roles(
@@ -177,9 +238,15 @@ export class HomeworkController {
   )
   @Delete('grades/:gradeId')
   deleteExamGrade(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('gradeId') gradeId: string,
   ) {
-    return this.homeworkService.deleteExamGrade(req.schoolId, gradeId);
+    return this.homeworkService.deleteExamGrade(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      gradeId,
+    );
   }
 }
