@@ -242,6 +242,20 @@ export default function SchoolDashboardPage() {
   const canManageSchool = isAdmin || isVicePrincipal;
   const isStaffPortalUser = canManageSchool || isSupervisor || isTeacher;
 
+  const refreshStudentCustomFields = useCallback(async (sid: string) => {
+    if (!sid) return;
+    try {
+      const cfSchema = await apiFetch<CustomFieldSchemaResponse>(
+        '/custom-fields?entityType=STUDENT',
+        { schoolId: sid },
+      );
+      setStudentFieldDefs(cfSchema.definitions || []);
+      setStudentFieldOverrides(cfSchema.overrides || []);
+    } catch {
+      // Non-blocking background sync
+    }
+  }, []);
+
   const loadAll = useCallback(
     async (sid: string, groupsEnabled: boolean, manageAllowed = canManageSchool) => {
       setLoading(true);
@@ -1171,7 +1185,7 @@ export default function SchoolDashboardPage() {
                     schoolId={schoolId}
                     locale={locale}
                     onUnsavedChange={setUnsavedCustomization}
-                    onSchemaChanged={() => loadAll(schoolId, Boolean(hasGroupsModule))}
+                    onSchemaChanged={() => refreshStudentCustomFields(schoolId)}
                   />
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

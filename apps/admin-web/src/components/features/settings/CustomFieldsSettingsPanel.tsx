@@ -99,6 +99,7 @@ export function CustomFieldsSettingsPanel({
   const [insertBeforeId, setInsertBeforeId] = useState<string>();
   const [dirty, setDirty] = useState(false);
   const [layout, setLayout] = useState<CustomFieldDefinition[] | null>(null);
+  const [layoutFailed, setLayoutFailed] = useState(false);
   const [newSectionName, setNewSectionName] = useState<string | null>(null);
   const [emptySections, setEmptySections] = useState<string[]>([]);
   const [draggedSection, setDraggedSection] = useState<string | null>(null);
@@ -139,8 +140,8 @@ export function CustomFieldsSettingsPanel({
   const [savingEdit, setSavingEdit] = useState(false);
   const [migratingOptions, setMigratingOptions] = useState(false);
 
-  const loadSchema = useCallback(async (targetEntity: CustomFieldEntity = 'STUDENT') => {
-    setLoading(true);
+  const loadSchema = useCallback(async (targetEntity: CustomFieldEntity = 'STUDENT', silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const res = await apiFetch<CustomFieldSchemaResponse>(
@@ -213,7 +214,7 @@ export function CustomFieldsSettingsPanel({
           : `Added ${res.createdCount} fields from preset`,
       );
       setPendingPreset(null);
-      await loadSchema(entityType);
+      await loadSchema(entityType, true);
       await onSchemaChanged?.();
     } catch (err) {
       const message = err instanceof Error ? err.message : (isAr ? 'تعذّر تطبيق القالب' : 'Failed to apply preset');
@@ -234,7 +235,7 @@ export function CustomFieldsSettingsPanel({
           body: JSON.stringify({ isActive: true }),
         });
       }
-      await loadSchema(entityType);
+      await loadSchema(entityType, true);
       await onSchemaChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update field');
@@ -251,8 +252,18 @@ export function CustomFieldsSettingsPanel({
     const target = targetId ? next.findIndex((item) => item.id === targetId) : next.map((item) => item.section).lastIndexOf(section);
     next.splice(target === -1 ? next.length : target + (after || !targetId ? 1 : 0), 0, { ...field, section });
     if (next.every((item, index) => item.id === source[index].id && item.section === source[index].section)) return;
-    setLayout(next.every((item, index) => item.id === activeDefs[index]?.id && item.section === activeDefs[index]?.section) ? null : next);
+    const isBackToOriginal = next.every(
+      (item, index) => item.id === activeDefs[index]?.id && item.section === activeDefs[index]?.section,
+    );
+    if (isBackToOriginal) {
+      setLayout(null);
+      setLayoutFailed(false);
+      return;
+    }
+    setLayout(next);
+    setLayoutFailed(false);
     setLayoutStatus(isAr ? `تم نقل ${field.labelAr} إلى ${section}` : `Moved ${field.labelEn || field.labelAr} to ${section}`);
+    void saveLayout(next);
   }
 
   function moveSection(name: string, target: string) {
@@ -263,30 +274,45 @@ export function CustomFieldsSettingsPanel({
     if (from < 0 || to < 0) return;
     const [group] = groups.splice(from, 1);
     groups.splice(to, 0, group);
-    setLayout(groups.flatMap(([, fields]) => fields));
+    const next = groups.flatMap(([, fields]) => fields);
+    setLayout(next);
+    setLayoutFailed(false);
     setLayoutStatus(isAr ? `تم تغيير موضع قسم ${name}` : `Moved section ${name}`);
+    void saveLayout(next);
   }
 
-  async function saveLayout() {
-    if (!layout || savingLayout) return;
+  async function saveLayout(targetLayout: CustomFieldDefinition[] | null = layout) {
+    if (!targetLayout || savingLayout) return;
     setSavingLayout(true);
     setError('');
+    setLayoutFailed(false);
     try {
       await apiFetch('/custom-fields/reorder', {
         method: 'PATCH',
         schoolId,
         body: JSON.stringify({
           entityType,
-          orderedIds: layout.map((field) => field.id),
-          sections: layout.map((field) => field.section),
+          orderedIds: targetLayout.map((field) => field.id),
+          sections: targetLayout.map((field) => field.section),
         }),
       });
-      await loadSchema(entityType);
-      setEmptySections((sections) => sections.filter((name) => !layout.some((field) => field.section === name)));
+      const orderMap = new Map(targetLayout.map((field, index) => [field.id, { sortOrder: index, section: field.section }]));
+      setDefinitions((prev) =>
+        prev
+          .map((def) => {
+            const next = orderMap.get(def.id);
+            return next ? { ...def, sortOrder: next.sortOrder, section: next.section } : def;
+          })
+          .sort((a, b) => a.sortOrder - b.sortOrder),
+      );
+      setEmptySections((sections) => sections.filter((name) => !targetLayout.some((field) => field.section === name)));
       setLayout(null);
+      setLayoutFailed(false);
       setLayoutStatus(isAr ? 'تم حفظ ترتيب الحقول' : 'Field layout saved');
+      toast.success(isAr ? 'تم حفظ الترتيب' : 'Layout saved');
       await onSchemaChanged?.();
     } catch (err) {
+      setLayoutFailed(true);
       setError(err instanceof Error ? err.message : (isAr ? 'تعذّر حفظ ترتيب الحقول' : 'Could not save field layout'));
     } finally {
       setSavingLayout(false);
@@ -318,7 +344,7 @@ export function CustomFieldsSettingsPanel({
       });
       closeCoreField();
       toast.success(isAr ? 'تم حفظ إعدادات الحقل' : 'Field settings saved');
-      await loadSchema(entityType);
+      await loadSchema(entityType, true);
       await onSchemaChanged?.();
     } catch (err) {
       const message = err instanceof Error ? err.message : (isAr ? 'تعذّر حفظ إعدادات الحقل' : 'Could not save field settings');
@@ -432,7 +458,7 @@ export function CustomFieldsSettingsPanel({
       setEmptySections((sections) => sections.filter((name) => name !== editSection.trim()));
       setDirty(false);
       setEditingDef(null);
-      await loadSchema(entityType);
+      await loadSchema(entityType, true);
       await onSchemaChanged?.();
     } catch (err) {
       setBuilderError(err instanceof Error ? err.message : 'Failed to save field');
@@ -671,16 +697,16 @@ export function CustomFieldsSettingsPanel({
         )}
       </Modal>
 
-      {view === 'fields' && <div className="space-y-3">
+      {view === 'fields' && <div className="space-y-3 [overflow-anchor:none]">
         <p className="sr-only" role="status">{layoutStatus}</p>
-        {layout && (
+        {layout && layoutFailed && (
           <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border border-academic-border bg-academic-bg p-2">
             <span className="text-sm">{isAr ? 'ترتيب غير محفوظ' : 'Unsaved layout'}</span>
             <div className="flex gap-2">
-              <Button type="button" variant="secondary" size="sm" disabled={savingLayout} onClick={() => { setLayout(null); setLayoutStatus(''); }}>
+              <Button type="button" variant="secondary" size="sm" disabled={savingLayout} onClick={() => { setLayout(null); setLayoutFailed(false); setLayoutStatus(''); }}>
                 {isAr ? 'تجاهل' : 'Discard'}
               </Button>
-              <Button type="button" size="sm" disabled={savingLayout} onClick={saveLayout}>
+              <Button type="button" size="sm" disabled={savingLayout} onClick={() => void saveLayout()}>
                 {savingLayout ? (isAr ? 'جارٍ الحفظ…' : 'Saving…') : (isAr ? 'حفظ الترتيب' : 'Save layout')}
               </Button>
             </div>
@@ -692,9 +718,7 @@ export function CustomFieldsSettingsPanel({
           </p>
         ) : (
           <div className="grid items-start gap-4 lg:grid-cols-[12rem_minmax(0,1fr)]">
-            <div className={`space-y-2 lg:sticky lg:self-start lg:overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
-              layout ? 'lg:top-16 lg:max-h-[calc(100dvh-5rem)]' : 'lg:top-4 lg:max-h-[calc(100dvh-2rem)]'
-            }`}>
+            <div className="space-y-2 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <aside aria-label={isAr ? 'أنواع الحقول' : 'Field types'} className="rounded-md border border-academic-border bg-academic-bg p-3">
                 <h4 className="text-sm font-semibold">{isAr ? 'أنواع الحقول' : 'Field types'}</h4>
                 <p className="mb-3 mt-1 text-xs text-academic-muted">
@@ -703,8 +727,7 @@ export function CustomFieldsSettingsPanel({
                 <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-1">
                   {(Object.keys(FIELD_TYPES) as CustomFieldType[]).map((type) => (
                     <button key={type} type="button" aria-pressed={placingType === type}
-                      disabled={Boolean(layout)}
-                      draggable={!layout}
+                      draggable
                       onClick={() => setPlacingType(placingType === type ? null : type)}
                       onDragStart={(event) => {
                         event.dataTransfer.setData('text/plain', type);
@@ -777,7 +800,7 @@ export function CustomFieldsSettingsPanel({
               </section>
               {orderedSections.map(([section, fields]) => {
                 const index = populatedSections.indexOf(section);
-                const movable = index >= 0 && populatedSections.length > 1 && !savingLayout;
+                const movable = index >= 0 && populatedSections.length > 1;
                 return (
                   <section key={section} className={`relative rounded-md border border-academic-border ${
                     draggedSection === section ? 'opacity-50' : sectionDropTarget === section ? 'ring-2 ring-academic-primary' : ''
@@ -873,9 +896,9 @@ export function CustomFieldsSettingsPanel({
                           )}
                           <span
                             aria-hidden="true"
-                            draggable={!savingLayout}
+                            draggable
                             title={isAr ? 'اسحب الحقل' : 'Drag field'}
-                            className={`mt-0.5 p-1 text-academic-muted ${savingLayout ? 'opacity-40' : 'cursor-grab active:cursor-grabbing'}`}
+                            className="mt-0.5 cursor-grab p-1 text-academic-muted active:cursor-grabbing"
                             onDragStart={(event) => {
                               event.dataTransfer.setData('text/plain', def.id);
                               event.dataTransfer.effectAllowed = 'move';
@@ -885,8 +908,8 @@ export function CustomFieldsSettingsPanel({
                             onDragEnd={() => { setDragged(null); setDropTarget(null); }}
                           ><GripVertical className="size-4" /></span>
                           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 py-0.5">
-                            <button type="button" disabled={layout !== null} onClick={() => openEditModal(def)}
-                              className="break-words text-start font-semibold text-academic-text enabled:hover:underline">
+                            <button type="button" onClick={() => openEditModal(def)}
+                              className="break-words text-start font-semibold text-academic-text hover:underline">
                               <bdi>{isAr ? def.labelAr : def.labelEn || def.labelAr}</bdi>
                               {def.isRequired && <span className="ms-1 text-academic-primary" aria-label={isAr ? 'إلزامي' : 'Required'}>*</span>}
                             </button>
@@ -913,14 +936,14 @@ export function CustomFieldsSettingsPanel({
                             {fieldActionsId === def.id && (
                               <div className="absolute end-0 top-full z-20 mt-1 w-44 rounded-md border border-academic-border bg-academic-surface p-1 shadow-lg">
                                 {[
-                                  { label: isAr ? 'تعديل الحقل' : 'Edit field', icon: Pencil, disabled: layout !== null, run: () => openEditModal(def) },
-                                  { label: isAr ? 'تحريك لأعلى' : 'Move up', icon: ArrowUp, disabled: savingLayout || idx === 0, run: () => moveField(def.id, section, fields[idx - 1].id) },
-                                  { label: isAr ? 'تحريك لأسفل' : 'Move down', icon: ArrowDown, disabled: savingLayout || idx === fields.length - 1, run: () => moveField(def.id, section, fields[idx + 1].id, true) },
-                                  { label: isAr ? 'أرشفة الحقل' : 'Archive field', icon: Archive, disabled: layout !== null, run: () => void handleToggleActive(def), danger: true },
+                                  { label: isAr ? 'تعديل الحقل' : 'Edit field', icon: Pencil, disabled: false, run: () => openEditModal(def) },
+                                  { label: isAr ? 'تحريك لأعلى' : 'Move up', icon: ArrowUp, disabled: idx === 0, run: () => moveField(def.id, section, fields[idx - 1].id) },
+                                  { label: isAr ? 'تحريك لأسفل' : 'Move down', icon: ArrowDown, disabled: idx === fields.length - 1, run: () => moveField(def.id, section, fields[idx + 1].id, true) },
+                                  { label: isAr ? 'أرشفة الحقل' : 'Archive field', icon: Archive, disabled: false, run: () => void handleToggleActive(def), danger: true },
                                 ].map(({ label, icon: Icon, disabled, run, danger }) => (
                                   <button key={label} type="button" disabled={disabled}
                                     onClick={(event) => {
-                                      event.currentTarget.parentElement?.parentElement?.querySelector('button')?.focus();
+                                      event.currentTarget.parentElement?.parentElement?.querySelector('button')?.focus({ preventScroll: true });
                                       setFieldActionsId(null);
                                       run();
                                     }}
@@ -938,7 +961,7 @@ export function CustomFieldsSettingsPanel({
                         </div>
                       ))}
                     </div>
-                    <button type="button" disabled={Boolean(layout) && !dragged}
+                    <button type="button"
                       onClick={() => startField(placingType ?? 'TEXT', section)}
                       onDragOver={(event) => {
                         if (!dragged && !draggedType) return;
