@@ -10,6 +10,20 @@ jobs:
   verify:
     runs-on: ubuntu-latest
 
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_password
+          MYSQL_DATABASE: school_saas_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uci -pci_root_password || mysqladmin ping -h 127.0.0.1 -uroot -pci_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,18 +42,30 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Generate Prisma Client & Validate Schema
+      - name: Generate Prisma Client & Verify Migrations
         env:
-          DATABASE_URL: mysql://ci:ci@localhost:3306/school_saas
+          DATABASE_URL: mysql://root:ci_root_password@127.0.0.1:3306/school_saas_test
         run: |
           pnpm --filter @school-saas/api prisma:generate
           pnpm --filter @school-saas/api exec prisma validate
+          pnpm --filter @school-saas/api exec prisma migrate deploy
+          pnpm --filter @school-saas/api exec prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
 
       - name: Typecheck all apps
         run: |
+          pnpm --filter @school-saas/shared build
           pnpm --filter @school-saas/api exec tsc --noEmit
           pnpm --filter @school-saas/admin-web exec tsc --noEmit
           pnpm --filter @school-saas/app exec tsc --noEmit
+
+      - name: Run API unit & security e2e tests
+        env:
+          TEST_DATABASE_URL: mysql://root:ci_root_password@127.0.0.1:3306/school_saas_test
+          JWT_SECRET: ci-test-jwt-secret-key
+        run: pnpm --filter @school-saas/api test
+
+      - name: Lint Admin Web
+        run: pnpm --filter @school-saas/admin-web lint
 
       - name: Build API & Admin Web
         run: |

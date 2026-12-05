@@ -6,8 +6,10 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { JwtService } from '@nestjs/jwt';
+import { Logger } from '@nestjs/common';
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
+import { buildCorsOptions, getJwtSecret } from '../../core/config/security-config';
 import { PrismaService } from '../../prisma/prisma.service';
 
 type JoinRoomPayload =
@@ -29,7 +31,7 @@ const GROUP_ADMIN_ROLES: ReadonlySet<SchoolRole> = new Set([
 ]);
 
 @WebSocketGateway({
-  cors: { origin: true, credentials: true },
+  cors: buildCorsOptions(),
   namespace: '/ws/communication',
 })
 export class CommunicationGateway
@@ -37,13 +39,21 @@ export class CommunicationGateway
 {
   @WebSocketServer()
   server!: Server;
+  private readonly logger = new Logger(CommunicationGateway.name);
+  private readonly connectionChecks = new WeakMap<Socket, Promise<void>>();
 
   constructor(
     private readonly jwtService: JwtService,
     private readonly prisma: PrismaService,
   ) {}
 
-  handleConnection(client: Socket) {
+  async handleConnection(client: Socket) {
+    const check = this.authenticateConnection(client);
+    this.connectionChecks.set(client, check);
+    await check;
+  }
+
+  private async authenticateConnection(client: Socket) {
     try {
       const token =
         (client.handshake.auth?.token as string) ||
@@ -52,10 +62,27 @@ export class CommunicationGateway
         client.disconnect();
         return;
       }
-      const payload = this.jwtService.verify<{ sub: string }>(token, {
-        secret: process.env.JWT_SECRET || 'dev-school-saas-super-secret-key',
+      const payload = this.jwtService.verify<{ sub: string; tv?: number; exp?: number }>(token, {
+        secret: getJwtSecret(),
       });
-      client.data.userId = payload.sub;
+      const user = await this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: {
+          id: true,
+          isActive: true,
+          mustChangePassword: true,
+          tokenVersion: true,
+        },
+      });
+      if (
+        !user ||
+        !user.isActive ||
+        user.mustChangePassword ||
+        (payload.tv ?? 0) !== user.tokenVersion
+      ) {
+        client.disconnect();
+        return;
+      }
       const handshakeSchoolId =
         (typeof client.handshake.auth?.schoolId === 'string' &&
           client.handshake.auth.schoolId.trim()) ||
@@ -63,9 +90,20 @@ export class CommunicationGateway
           client.handshake.headers['x-school-id'].trim()) ||
         undefined;
       if (handshakeSchoolId) {
+        const membership = await this.prisma.schoolMembership.findUnique({
+          where: { userId_schoolId: { userId: user.id, schoolId: handshakeSchoolId } },
+          select: { isActive: true, school: { select: { isActive: true } } },
+        });
+        if (!membership?.isActive || !membership.school.isActive) {
+          client.disconnect();
+          return;
+        }
         client.data.schoolId = handshakeSchoolId;
       }
-      client.join(`user:${payload.sub}`);
+      client.data.userId = user.id;
+      client.data.tokenVersion = payload.tv ?? 0;
+      client.data.tokenExpiresAt = payload.exp;
+      client.join(`user:${user.id}`);
     } catch {
       client.disconnect();
     }
@@ -75,12 +113,33 @@ export class CommunicationGateway
     // Cleanup handled automatically by Socket.io
   }
 
+  private async getCurrentUserId(client: {
+    data: Socket['data'];
+    disconnect(): unknown;
+  }): Promise<string | undefined> {
+    const userId = client.data.userId as string | undefined;
+    if (!userId) return undefined;
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, mustChangePassword: true, tokenVersion: true },
+    });
+    const expiresAt = client.data.tokenExpiresAt as number | undefined;
+    if (!user?.isActive || user.mustChangePassword
+      || user.tokenVersion !== client.data.tokenVersion
+      || (expiresAt !== undefined && expiresAt * 1000 <= Date.now())) {
+      client.disconnect();
+      return undefined;
+    }
+    return userId;
+  }
+
   @SubscribeMessage('join_conversation')
   async handleJoinConversation(
     client: Socket,
     payload: JoinRoomPayload,
   ): Promise<JoinAck> {
-    const userId = client.data.userId as string | undefined;
+    await this.connectionChecks.get(client);
+    const userId = await this.getCurrentUserId(client);
     if (!userId) {
       return this.denyRoomJoin(
         client,
@@ -151,7 +210,8 @@ export class CommunicationGateway
     client: Socket,
     payload: JoinRoomPayload,
   ): Promise<JoinAck> {
-    const userId = client.data.userId as string | undefined;
+    await this.connectionChecks.get(client);
+    const userId = await this.getCurrentUserId(client);
     if (!userId) {
       return this.denyRoomJoin(
         client,
@@ -261,7 +321,7 @@ export class CommunicationGateway
           : undefined;
       return {
         targetId,
-        requestedSchoolId: payloadSchoolId ?? handshakeSchoolId,
+        requestedSchoolId: handshakeSchoolId ?? payloadSchoolId,
       };
     }
 
@@ -352,25 +412,102 @@ export class CommunicationGateway
   }
 
   emitGroupPost(groupId: string, post: unknown) {
-    if (!this.server) return;
-    this.server.to(`group:${groupId}`).emit('group_post', { groupId, post });
+    return this.emitToGroup(groupId, 'group_post', { groupId, post });
   }
 
   emitGroupComment(groupId: string, postId: string, comment: unknown) {
-    if (!this.server) return;
-    this.server.to(`group:${groupId}`).emit('group_comment', { groupId, postId, comment });
+    return this.emitToGroup(groupId, 'group_comment', { groupId, postId, comment });
   }
 
   emitNewMessage(conversationId: string, recipientUserIds: string[], message: unknown) {
-    if (!this.server) return;
-    this.server.to(`conv:${conversationId}`).emit('new_message', message);
-    for (const uid of recipientUserIds) {
-      this.server.to(`user:${uid}`).emit('new_message', message);
-    }
+    return this.broadcast(
+      [`conv:${conversationId}`, ...recipientUserIds.map((id) => `user:${id}`)],
+      'new_message',
+      message,
+      async () => {
+        const conversation = await this.prisma.conversation.findUnique({
+          where: { id: conversationId },
+          select: {
+            schoolId: true,
+            school: { select: { isActive: true } },
+            participants: { select: { userId: true } },
+          },
+        });
+        if (!conversation?.school.isActive) return null;
+        const participants = new Set(conversation.participants.map((p) => p.userId));
+        return {
+          schoolId: conversation.schoolId,
+          allows: async (userId: string) => participants.has(userId) &&
+            Boolean(await this.verifyMembershipAndModule(conversation.schoolId, userId, ModuleKey.COMMUNICATION)),
+        };
+      },
+    );
   }
 
-  emitNotification(userId: string, notification: unknown) {
+  async emitNotification(userId: string, notification: { schoolId: string | null }) {
+    const { schoolId } = notification;
+    if (!schoolId) return;
+    return this.broadcast([`user:${userId}`], 'notification', notification, async () => ({
+      schoolId,
+      allows: async (connectedUserId) => {
+        if (connectedUserId !== userId) return false;
+        const membership = await this.prisma.schoolMembership.findUnique({
+          where: { userId_schoolId: { userId, schoolId } },
+          select: { isActive: true, school: { select: { isActive: true } } },
+        });
+        return Boolean(membership?.isActive && membership.school.isActive);
+      },
+    }));
+  }
+
+  private async emitToGroup(groupId: string, event: string, payload: unknown) {
+    await this.broadcast([`group:${groupId}`], event, payload, async () => {
+      const group = await this.prisma.group.findUnique({
+        where: { id: groupId },
+        select: { schoolId: true, parentsVisible: true, school: { select: { isActive: true } } },
+      });
+      if (!group?.school.isActive) return null;
+      return {
+        schoolId: group.schoolId,
+        allows: async (userId) => {
+          const roles = await this.verifyMembershipAndModule(group.schoolId, userId, ModuleKey.GROUPS);
+          return Boolean(roles && await this.hasGroupRoomAccess(
+            group.schoolId, groupId, group.parentsVisible, userId, roles,
+          ));
+        },
+      };
+    });
+  }
+
+  private async broadcast(
+    rooms: string[],
+    event: string,
+    payload: unknown,
+    loadScope: () => Promise<{
+      schoolId: string;
+      allows(userId: string): Promise<boolean>;
+    } | null>,
+  ) {
     if (!this.server) return;
-    this.server.to(`user:${userId}`).emit('notification', notification);
+    try {
+      const sockets = await this.server.in(rooms).fetchSockets();
+      if (sockets.length === 0) return;
+      const scope = await loadScope();
+      if (!scope) return;
+      const decisions = new Map<string, Promise<boolean>>();
+      await Promise.all(sockets.map(async (socket) => {
+        if (socket.data.schoolId && socket.data.schoolId !== scope.schoolId) return;
+        const userId = await this.getCurrentUserId(socket);
+        if (!userId) return;
+        let allowed = decisions.get(userId);
+        if (!allowed) {
+          allowed = scope.allows(userId);
+          decisions.set(userId, allowed);
+        }
+        if (await allowed) socket.emit(event, payload);
+      }));
+    } catch {
+      this.logger.warn(`Unable to deliver authorized ${event} event`);
+    }
   }
 }

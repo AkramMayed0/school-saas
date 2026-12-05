@@ -1,13 +1,19 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
+  MaxLength,
+  Matches,
   Min,
   MinLength,
   ValidateNested,
@@ -145,6 +151,10 @@ export class CreateStudentDto {
   @IsString()
   @IsOptional()
   guardianPhone?: string;
+
+  @IsObject()
+  @IsOptional()
+  customFields?: Record<string, unknown>;
 }
 
 export class UpdateStudentDto {
@@ -187,6 +197,15 @@ export class UpdateStudentDto {
   @IsString()
   @IsOptional()
   graduatedYear?: string | null;
+
+  @IsObject()
+  @IsOptional()
+  customFields?: Record<string, unknown> | null;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  expectedVersion?: number;
 }
 
 export class RolloverAcademicYearDto {
@@ -215,6 +234,7 @@ export class RolloverAcademicYearDto {
 export class BulkStudentItemDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(191)
   fullName!: string;
 
   @IsString()
@@ -244,13 +264,30 @@ export class BulkStudentItemDto {
   @IsString()
   @IsOptional()
   guardianPhone?: string;
+
+  @IsObject()
+  @IsOptional()
+  customFields?: Record<string, unknown>;
 }
 
 export class BulkImportStudentsDto {
   @IsArray()
+  @ArrayMaxSize(500)
   @ValidateNested({ each: true })
   @Type(() => BulkStudentItemDto)
   students!: BulkStudentItemDto[];
+
+  @IsIn(['skip_invalid', 'all_or_nothing'])
+  @IsOptional()
+  mode?: 'skip_invalid' | 'all_or_nothing';
+
+  @IsUUID('4')
+  @IsOptional()
+  batchId?: string;
+
+  @Matches(/^[a-f0-9]{64}$/)
+  @IsOptional()
+  previewSignature?: string;
 }
 
 export class ResetStudentPasswordDto {

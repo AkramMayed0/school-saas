@@ -5,6 +5,7 @@ export interface AuthUserPayload {
   username: string;
   fullName: string;
   isSuperAdmin: boolean;
+  mustChangePassword?: boolean;
 }
 
 export const CurrentUser = createParamDecorator(

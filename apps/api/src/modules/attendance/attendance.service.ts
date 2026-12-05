@@ -26,7 +26,7 @@ export class AttendanceService {
     roles: SchoolRole[],
     dto: RecordAttendanceDto,
   ) {
-    await this.accessScope.assertCanAccessClassroom(
+    await this.accessScope.assertCanAccessStaffClassroom(
       schoolId,
       recordedById,
       roles,
@@ -89,7 +89,7 @@ export class AttendanceService {
     classroomId: string,
     date?: string,
   ) {
-    await this.accessScope.assertCanAccessClassroom(
+    await this.accessScope.assertCanAccessStaffClassroom(
       schoolId,
       userId,
       roles,

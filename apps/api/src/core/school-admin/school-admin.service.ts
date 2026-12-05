@@ -1,12 +1,22 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { SchoolRole, StudentStatus } from '@prisma/client';
+import { CustomFieldEntity, Prisma, SchoolRole, StudentStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
+import { getJwtSecret } from '../config/security-config';
+import {
+  CustomFieldFilterInput,
+  formatCustomFieldDisplayValue,
+} from '@school-saas/shared';
+import { AccessScopeService } from '../access-scope/access-scope.service';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import { serializeCsv } from '../common/csv.util';
+import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   BulkImportStudentsDto,
@@ -29,7 +39,12 @@ import {
 
 @Injectable()
 export class SchoolAdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customFieldsService: CustomFieldsService,
+    private readonly auditLog: AuditLogService,
+    private readonly accessScope: AccessScopeService,
+  ) {}
 
   private async getScopedClassroomIds(
     schoolId: string,
@@ -586,7 +601,6 @@ export class SchoolAdminService {
             id: true,
             username: true,
             fullName: true,
-            initialPassword: true,
             isActive: true,
           },
         },
@@ -611,7 +625,7 @@ export class SchoolAdminService {
         data: {
           username,
           passwordHash,
-          initialPassword: dto.password,
+          initialPassword: null,
           fullName: dto.fullName.trim(),
           mustChangePassword: true,
         },
@@ -674,7 +688,6 @@ export class SchoolAdminService {
             id: true,
             username: true,
             fullName: true,
-            initialPassword: true,
             isActive: true,
             parentLinks: {
               where: { schoolId },
@@ -698,7 +711,6 @@ export class SchoolAdminService {
       userId: m.user.id,
       username: m.user.username,
       fullName: m.user.fullName,
-      initialPassword: m.user.initialPassword ?? null,
       isActive: m.user.isActive && m.isActive,
       children: m.user.parentLinks.map((l) => ({
         studentProfileId: l.studentProfile.id,
@@ -716,6 +728,7 @@ export class SchoolAdminService {
     schoolId: string,
     parentUserId: string,
     dto?: ResetStudentPasswordDto,
+    actorUserId?: string,
   ) {
     const membership = await this.prisma.schoolMembership.findFirst({
       where: {
@@ -737,10 +750,22 @@ export class SchoolAdminService {
       where: { id: membership.userId },
       data: {
         passwordHash,
-        initialPassword: newPassword,
-        mustChangePassword: false,
+        initialPassword: null,
+        mustChangePassword: true,
+        tokenVersion: { increment: 1 },
       },
     });
+
+    if (actorUserId) {
+      await this.auditLog.log({
+        schoolId,
+        actorUserId,
+        action: 'USER_PASSWORD_RESET',
+        entityType: 'User',
+        entityId: membership.userId,
+        metadata: { targetRole: SchoolRole.PARENT },
+      });
+    }
 
     return {
       username: membership.user.username,
@@ -748,45 +773,150 @@ export class SchoolAdminService {
     };
   }
 
-  async listStudents(schoolId: string, userId?: string) {
-    const scopedRoomIds = await this.getScopedClassroomIds(schoolId, userId);
+  private async buildStudentWhereClause(
+    schoolId: string,
+    userId: string | undefined,
+    schoolRoles: SchoolRole[],
+    query?: {
+      classroomId?: string;
+      status?: StudentStatus;
+      search?: string;
+      filters?: CustomFieldFilterInput[];
+    },
+  ): Promise<Prisma.StudentProfileWhereInput> {
+    const scopedRoomIds = userId
+      ? await this.accessScope.getStaffScopedClassroomIds(
+          schoolId,
+          userId,
+          schoolRoles,
+        )
+      : null;
 
-    const students = await this.prisma.studentProfile.findMany({
-      where: {
-        schoolId,
-        ...(scopedRoomIds !== null
-          ? {
-              status: StudentStatus.ACTIVE,
-              classroomId: { in: scopedRoomIds },
-            }
-          : {}),
-      },
-      include: {
-        user: { select: { id: true, username: true, fullName: true, isActive: true } },
-        classroom: { include: { grade: true } },
-        enrollments: {
-          include: {
-            academicYear: true,
-            classroom: { include: { grade: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-        },
-        parentLinks: {
-          include: {
-            parentUser: { select: { id: true, username: true, fullName: true } },
-          },
-        },
-      },
-      orderBy: { academicCode: 'asc' },
-    });
+    if (
+      query?.classroomId &&
+      scopedRoomIds !== null &&
+      !scopedRoomIds.includes(query.classroomId)
+    ) {
+      return { schoolId, id: '__forbidden_none__' };
+    }
 
-    return students.map((s) => ({
-      ...s,
-      initialPassword: s.initialPassword ?? null,
-    }));
+    const filteredIds = query?.filters?.length
+      ? await this.customFieldsService.filterStudentIdsByCustomFields(
+          schoolId,
+          schoolRoles,
+          query.filters,
+          query.classroomId ? [query.classroomId] : scopedRoomIds,
+          scopedRoomIds !== null ? StudentStatus.ACTIVE : query.status,
+        )
+      : null;
+
+    const search = query?.search?.trim();
+    return {
+      schoolId,
+      ...(scopedRoomIds !== null
+        ? {
+            status: StudentStatus.ACTIVE,
+            classroomId: query?.classroomId
+              ? query.classroomId
+              : { in: scopedRoomIds },
+          }
+        : {
+            ...(query?.classroomId ? { classroomId: query.classroomId } : {}),
+            ...(query?.status ? { status: query.status } : {}),
+          }),
+      ...(filteredIds !== null ? { id: { in: filteredIds } } : {}),
+      ...(search
+        ? {
+            OR: [
+              { academicCode: { contains: search } },
+              { user: { fullName: { contains: search } } },
+              { user: { username: { contains: search } } },
+            ],
+          }
+        : {}),
+    };
   }
 
-  async createStudent(schoolId: string, dto: CreateStudentDto) {
+  async listStudents(
+    schoolId: string,
+    userId?: string,
+    schoolRoles: SchoolRole[] = [SchoolRole.SCHOOL_ADMIN],
+    query?: {
+      classroomId?: string;
+      status?: StudentStatus;
+      search?: string;
+      filters?: CustomFieldFilterInput[];
+      page?: number;
+      limit?: number;
+      paginated?: boolean;
+    },
+  ) {
+    const where = await this.buildStudentWhereClause(
+      schoolId,
+      userId,
+      schoolRoles,
+      query,
+    );
+    const take = Math.min(Math.max(query?.limit ?? 500, 1), 500);
+    const page = Math.max(query?.page ?? 1, 1);
+    const skip = query?.paginated ? (page - 1) * take : 0;
+
+    const [students, customFieldDefs, total] = await Promise.all([
+      this.prisma.studentProfile.findMany({
+        where,
+        include: {
+          user: { select: { id: true, username: true, fullName: true, isActive: true } },
+          classroom: { include: { grade: true } },
+          enrollments: {
+            include: {
+              academicYear: true,
+              classroom: { include: { grade: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+          },
+          parentLinks: {
+            include: {
+              parentUser: { select: { id: true, username: true, fullName: true } },
+            },
+          },
+        },
+        orderBy: { academicCode: 'asc' },
+        take,
+        skip,
+      }),
+      this.prisma.customFieldDefinition.findMany({
+        where: { schoolId, entityType: CustomFieldEntity.STUDENT, isActive: true },
+        select: { key: true, visibility: true },
+      }),
+      query?.paginated ? this.prisma.studentProfile.count({ where }) : Promise.resolve(0),
+    ]);
+
+    const mapped = students.map((s) => {
+      const { initialPassword: _omitInitialPassword, ...safeStudent } = s;
+      return {
+        ...safeStudent,
+        customFields: this.customFieldsService.sanitizeCustomFieldsForRoles(
+          customFieldDefs,
+          s.customFields,
+          schoolRoles,
+        ),
+      };
+    });
+
+    if (query?.paginated) {
+      return { items: mapped, total, page, limit: take };
+    }
+    return mapped;
+  }
+
+  async createStudent(
+    schoolId: string,
+    dto: CreateStudentDto,
+    actorUserId?: string,
+    actorRoles: SchoolRole[] = [SchoolRole.SCHOOL_ADMIN],
+    transaction?: Prisma.TransactionClient,
+    spreadsheet = false,
+  ) {
     const school = await this.prisma.school.findUnique({ where: { id: schoolId } });
     if (!school) {
       throw new NotFoundException('School not found');
@@ -801,6 +931,26 @@ export class SchoolAdminService {
       }
     }
 
+    await this.customFieldsService.validateRequiredCoreOverrides(
+      schoolId,
+      CustomFieldEntity.STUDENT,
+      {
+        birthDate: dto.birthDate,
+        district: dto.district,
+        address: dto.address,
+        guardianPhone: dto.guardianPhone,
+        studentPhone: dto.studentPhone,
+      },
+    );
+
+    const normalizedCustomFields =
+      await this.customFieldsService.validateAndNormalizeValues(
+        schoolId,
+        CustomFieldEntity.STUDENT,
+        dto.customFields,
+        { isCreate: true, actorRoles, spreadsheet },
+      );
+
     const suffix = randomBytes(3).toString('hex').toUpperCase();
     const academicCode = dto.academicCode?.trim() || `STU-${suffix}`;
     const username = `${school.code.toLowerCase()}_${academicCode.toLowerCase()}`.replace(
@@ -811,12 +961,12 @@ export class SchoolAdminService {
     const passwordHash = await bcrypt.hash(tempPassword, 10);
     const parentInviteCode = `PAR-${randomBytes(3).toString('hex').toUpperCase()}`;
 
-    const student = await this.prisma.$transaction(async (tx) => {
+    const persist = async (tx: Prisma.TransactionClient) => {
       const user = await tx.user.create({
         data: {
           username,
           passwordHash,
-          initialPassword: tempPassword,
+          initialPassword: null,
           fullName: dto.fullName.trim(),
           mustChangePassword: true,
         },
@@ -844,12 +994,15 @@ export class SchoolAdminService {
           classroomId: dto.classroomId || null,
           parentInviteCode,
           inviteMaxUses: dto.inviteMaxUses ?? 2,
-          initialPassword: tempPassword,
+          initialPassword: null,
           birthDate: dto.birthDate?.trim() || null,
           district: dto.district?.trim() || null,
           address: dto.address?.trim() || null,
           studentPhone: dto.studentPhone?.trim() || null,
           guardianPhone: dto.guardianPhone?.trim() || null,
+          customFields: normalizedCustomFields
+            ? (normalizedCustomFields as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
         },
         include: {
           classroom: { include: { grade: true } },
@@ -857,7 +1010,25 @@ export class SchoolAdminService {
       });
 
       return { user, profile };
-    });
+    };
+    const student = transaction
+      ? await persist(transaction)
+      : await this.prisma.$transaction(persist);
+
+    if (actorUserId) {
+      await this.auditLog.log({
+        schoolId,
+        actorUserId,
+        action: 'STUDENT_CREATED',
+        entityType: 'StudentProfile',
+        entityId: student.profile.id,
+        metadata: {
+          customFieldKeys: normalizedCustomFields
+            ? Object.keys(normalizedCustomFields)
+            : [],
+        },
+      });
+    }
 
     return {
       studentProfileId: student.profile.id,
@@ -876,14 +1047,9 @@ export class SchoolAdminService {
     schoolId: string,
     studentProfileId: string,
     dto: UpdateStudentDto,
+    actorUserId?: string,
+    actorRoles: SchoolRole[] = [SchoolRole.SCHOOL_ADMIN],
   ) {
-    const profile = await this.prisma.studentProfile.findFirst({
-      where: { id: studentProfileId, schoolId },
-    });
-    if (!profile) {
-      throw new NotFoundException('Student not found in this school');
-    }
-
     if (dto.classroomId) {
       const classroom = await this.prisma.classroom.findFirst({
         where: { id: dto.classroomId, schoolId },
@@ -893,13 +1059,92 @@ export class SchoolAdminService {
       }
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // Lock the row inside transaction to prevent concurrent JSON lost-updates
+      const lockedRows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          userId: string;
+          version: number;
+          customFields: unknown;
+          birthDate: string | null;
+          district: string | null;
+          address: string | null;
+          studentPhone: string | null;
+          guardianPhone: string | null;
+        }>
+      >`SELECT id, userId, version, customFields, birthDate, district, address, studentPhone, guardianPhone FROM StudentProfile WHERE id = ${studentProfileId} AND schoolId = ${schoolId} FOR UPDATE`;
+
+      const profile = lockedRows[0];
+      if (!profile) {
+        throw new NotFoundException('Student not found in this school');
+      }
+
+      if (
+        dto.expectedVersion !== undefined &&
+        profile.version !== dto.expectedVersion
+      ) {
+        throw new ConflictException(
+          'Student record was modified concurrently; please refresh and retry',
+        );
+      }
+
+      await this.customFieldsService.validateRequiredCoreOverrides(
+        schoolId,
+        CustomFieldEntity.STUDENT,
+        {
+          birthDate:
+            dto.birthDate !== undefined ? dto.birthDate : profile.birthDate,
+          district:
+            dto.district !== undefined ? dto.district : profile.district,
+          address: dto.address !== undefined ? dto.address : profile.address,
+          guardianPhone:
+            dto.guardianPhone !== undefined
+              ? dto.guardianPhone
+              : profile.guardianPhone,
+          studentPhone:
+            dto.studentPhone !== undefined
+              ? dto.studentPhone
+              : profile.studentPhone,
+        },
+      );
+
+      let parsedExisting: Record<string, unknown> | null = null;
+      if (profile.customFields) {
+        if (typeof profile.customFields === 'string') {
+          try {
+            parsedExisting = JSON.parse(profile.customFields) as Record<
+              string,
+              unknown
+            >;
+          } catch {
+            parsedExisting = null;
+          }
+        } else if (
+          typeof profile.customFields === 'object' &&
+          !Array.isArray(profile.customFields)
+        ) {
+          parsedExisting = profile.customFields as Record<string, unknown>;
+        }
+      }
+
+      const normalizedCustomFields =
+        dto.customFields !== undefined
+          ? await this.customFieldsService.validateAndNormalizeValues(
+              schoolId,
+              CustomFieldEntity.STUDENT,
+              dto.customFields,
+              { isCreate: false, existing: parsedExisting, actorRoles },
+            )
+          : undefined;
+
       if (dto.fullName !== undefined || dto.isActive !== undefined) {
         await tx.user.update({
           where: { id: profile.userId },
           data: {
             ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
             ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+            ...(dto.isActive === false ? { tokenVersion: { increment: 1 } } : {}),
           },
         });
       }
@@ -917,6 +1162,14 @@ export class SchoolAdminService {
           ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
           ...(dto.studentPhone !== undefined ? { studentPhone: dto.studentPhone?.trim() || null } : {}),
           ...(dto.guardianPhone !== undefined ? { guardianPhone: dto.guardianPhone?.trim() || null } : {}),
+          ...(normalizedCustomFields !== undefined
+            ? {
+                customFields: normalizedCustomFields
+                  ? (normalizedCustomFields as Prisma.InputJsonValue)
+                  : Prisma.JsonNull,
+              }
+            : {}),
+          version: { increment: 1 },
         },
         include: {
           user: { select: { id: true, username: true, fullName: true, isActive: true } },
@@ -924,6 +1177,23 @@ export class SchoolAdminService {
         },
       });
     });
+
+    if (actorUserId && dto.customFields !== undefined) {
+      await this.auditLog.log({
+        schoolId,
+        actorUserId,
+        action: 'STUDENT_CUSTOM_FIELDS_UPDATED',
+        entityType: 'StudentProfile',
+        entityId: studentProfileId,
+        metadata: {
+          updatedKeys: dto.customFields ? Object.keys(dto.customFields) : [],
+          version: updated.version,
+        },
+      });
+    }
+
+    const { initialPassword: _omitInitialPassword, ...safeUpdated } = updated;
+    return safeUpdated;
   }
 
   async regenerateParentCode(schoolId: string, studentProfileId: string) {
@@ -949,6 +1219,7 @@ export class SchoolAdminService {
     schoolId: string,
     studentProfileId: string,
     dto?: ResetStudentPasswordDto,
+    actorUserId?: string,
   ) {
     const profile = await this.prisma.studentProfile.findFirst({
       where: { id: studentProfileId, schoolId },
@@ -965,13 +1236,29 @@ export class SchoolAdminService {
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: profile.userId },
-        data: { passwordHash, mustChangePassword: false },
+        data: {
+          passwordHash,
+          initialPassword: null,
+          mustChangePassword: true,
+          tokenVersion: { increment: 1 },
+        },
       });
       await tx.studentProfile.update({
         where: { id: studentProfileId },
-        data: { initialPassword: newPassword },
+        data: { initialPassword: null },
       });
     });
+
+    if (actorUserId) {
+      await this.auditLog.log({
+        schoolId,
+        actorUserId,
+        action: 'USER_PASSWORD_RESET',
+        entityType: 'User',
+        entityId: profile.userId,
+        metadata: { targetRole: SchoolRole.STUDENT, studentProfileId },
+      });
+    }
 
     return {
       username: profile.user.username,
@@ -979,7 +1266,352 @@ export class SchoolAdminService {
     };
   }
 
-  async bulkImportStudents(schoolId: string, dto: BulkImportStudentsDto) {
+  async exportStudentsCsv(
+    schoolId: string,
+    userId: string,
+    schoolRoles: SchoolRole[],
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+    query?: {
+      classroomId?: string;
+      status?: StudentStatus;
+      search?: string;
+      filters?: CustomFieldFilterInput[];
+    },
+  ): Promise<{ filename: string; csv: string; recordCount: number }> {
+    const MAX_EXPORT_ROWS = 5000;
+    const where = await this.buildStudentWhereClause(
+      schoolId,
+      userId,
+      schoolRoles,
+      query,
+    );
+
+    const [students, customFieldDefs] = await Promise.all([
+      this.prisma.studentProfile.findMany({
+        where,
+        include: {
+          user: { select: { username: true, fullName: true } },
+          classroom: { include: { grade: true } },
+        },
+        orderBy: { academicCode: 'asc' },
+        take: MAX_EXPORT_ROWS,
+      }),
+      this.prisma.customFieldDefinition.findMany({
+        where: {
+          schoolId,
+          entityType: CustomFieldEntity.STUDENT,
+          isActive: true,
+          showInExport: true,
+        },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      }),
+    ]);
+
+    const permittedExportDefs = customFieldDefs.filter((def) =>
+      this.customFieldsService.canRolesViewField(def.visibility, schoolRoles),
+    );
+    const isAdminOrVp = this.accessScope.isAdminOrVP(schoolRoles);
+
+    const headers = [
+      'Full Name',
+      'Username',
+      'Academic Code',
+      'Classroom',
+      ...(isAdminOrVp
+        ? ['Date of Birth', 'District', 'Address', 'Guardian Phone', 'Student Phone']
+        : []),
+      ...permittedExportDefs.map((d) => d.labelEn || d.labelAr),
+    ];
+
+    const rows = students.map((s) => {
+      const sanitizedCustom =
+        this.customFieldsService.sanitizeCustomFieldsForRoles(
+          permittedExportDefs,
+          s.customFields,
+          schoolRoles,
+        ) ?? {};
+
+      return [
+        s.user.fullName,
+        s.user.username,
+        s.academicCode,
+        s.classroom ? `${s.classroom.grade.name} - ${s.classroom.name}` : '',
+        ...(isAdminOrVp
+          ? [
+              s.birthDate ?? '',
+              s.district ?? '',
+              s.address ?? '',
+              s.guardianPhone ?? '',
+              s.studentPhone ?? '',
+            ]
+          : []),
+        ...permittedExportDefs.map((d) => {
+          const val = sanitizedCustom[d.key];
+          if (val === undefined || val === null || val === '') return '';
+          return formatCustomFieldDisplayValue(d, val, false);
+        }),
+      ];
+    });
+
+    // Fail-closed: audit log must succeed before returning exported PII
+    await this.auditLog.log({
+      schoolId,
+      actorUserId: userId,
+      action: 'STUDENT_EXPORT_CSV',
+      entityType: 'StudentProfile',
+      metadata: {
+        recordCount: students.length,
+        exportedCustomFieldKeys: permittedExportDefs.map((d) => d.key),
+        filterKeys: (query?.filters ?? []).map((f) => f.fieldKey),
+      },
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+    });
+
+    const csv = serializeCsv(headers, rows);
+    const filename = `students-${new Date().toISOString().slice(0, 10)}.csv`;
+    return { filename, csv, recordCount: students.length };
+  }
+
+  async getStudentCompletenessReport(
+    schoolId: string,
+    userId: string,
+    schoolRoles: SchoolRole[],
+    classroomId?: string,
+  ) {
+    const scopedRoomIds = await this.accessScope.getStaffScopedClassroomIds(
+      schoolId,
+      userId,
+      schoolRoles,
+    );
+    return this.customFieldsService.getStudentCompletenessReport(
+      schoolId,
+      schoolRoles,
+      scopedRoomIds,
+      classroomId,
+    );
+  }
+
+  async getStudentImportTemplateCsv(
+    schoolId: string,
+    schoolRoles: SchoolRole[],
+  ): Promise<{ filename: string; csv: string }> {
+    const defs = await this.prisma.customFieldDefinition.findMany({
+      where: {
+        schoolId,
+        entityType: CustomFieldEntity.STUDENT,
+        isActive: true,
+      },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+    const allowedDefs = defs.filter((d) =>
+      this.customFieldsService.canRolesViewField(d.visibility, schoolRoles),
+    );
+    const headers = [
+      'الاسم الكامل [fullName]',
+      'الرقم الأكاديمي [academicCode]',
+      'تاريخ الميلاد [birthDate]',
+      'المنطقة [district]',
+      'السكن [address]',
+      'جوال ولي الأمر [guardianPhone]',
+      'جوال الطالب [studentPhone]',
+      ...allowedDefs.map((d) => {
+        const labels = [d.labelAr, d.labelEn].filter(Boolean).join(' / ');
+        const hint = d.fieldType === 'MULTI_SELECT' ? ' (افصل الخيارات بـ | / separate with |)' : '';
+        return `${labels}${hint} [${d.key}]`;
+      }),
+    ];
+    const sampleRow = [
+      'يوسف أحمد السالم',
+      '',
+      '2014-05-12',
+      'النرجس',
+      'شارع الأمير فيصل',
+      '0501234567',
+      '',
+      ...allowedDefs.map(() => ''),
+    ];
+    return {
+      filename: 'students-import-template.csv',
+      csv: serializeCsv(headers, [sampleRow]),
+    };
+  }
+
+  async previewBulkImportStudents(
+    schoolId: string,
+    dto: BulkImportStudentsDto,
+    actorRoles: SchoolRole[] = [SchoolRole.SCHOOL_ADMIN],
+    actorUserId?: string,
+  ) {
+    const seenBatchCodes = new Set<string>();
+    const rows: Array<{
+      rowNumber: number;
+      fullName: string;
+      academicCode?: string;
+      status: 'VALID' | 'DUPLICATE' | 'INVALID';
+      reason?: string;
+    }> = [];
+
+    for (let i = 0; i < dto.students.length; i++) {
+      const item = dto.students[i];
+      const code = item.academicCode?.trim();
+      if (code) {
+        if (seenBatchCodes.has(code)) {
+          rows.push({
+            rowNumber: i + 1,
+            fullName: item.fullName,
+            academicCode: code,
+            status: 'DUPLICATE',
+            reason: 'الرقم الأكاديمي مكرر داخل الملف',
+          });
+          continue;
+        }
+        seenBatchCodes.add(code);
+        const existingProfile = await this.prisma.studentProfile.findUnique({
+          where: { schoolId_academicCode: { schoolId, academicCode: code } },
+          select: { id: true },
+        });
+        if (existingProfile) {
+          rows.push({
+            rowNumber: i + 1,
+            fullName: item.fullName,
+            academicCode: code,
+            status: 'DUPLICATE',
+            reason: 'الرقم الأكاديمي مسجل مسبقاً',
+          });
+          continue;
+        }
+      }
+
+      try {
+        if (item.classroomId) {
+          const classroom = await this.prisma.classroom.findFirst({
+            where: { id: item.classroomId, schoolId },
+            select: { id: true },
+          });
+          if (!classroom) {
+            throw new BadRequestException('Invalid classroomId for this school');
+          }
+        }
+        await this.customFieldsService.validateRequiredCoreOverrides(
+          schoolId,
+          CustomFieldEntity.STUDENT,
+          {
+            birthDate: item.birthDate,
+            district: item.district,
+            address: item.address,
+            guardianPhone: item.guardianPhone,
+            studentPhone: item.studentPhone,
+          },
+        );
+        await this.customFieldsService.validateAndNormalizeValues(
+          schoolId,
+          CustomFieldEntity.STUDENT,
+          item.customFields,
+          { isCreate: true, actorRoles, spreadsheet: true },
+        );
+        rows.push({
+          rowNumber: i + 1,
+          fullName: item.fullName,
+          academicCode: code,
+          status: 'VALID',
+        });
+      } catch (err) {
+        rows.push({
+          rowNumber: i + 1,
+          fullName: item.fullName,
+          academicCode: code,
+          status: 'INVALID',
+          reason: err instanceof Error ? err.message : 'بيانات غير صالحة',
+        });
+      }
+    }
+
+    const errorRows = rows
+      .filter((r) => r.status !== 'VALID')
+      .map((r) => [r.rowNumber, r.fullName, r.academicCode ?? '', r.status, r.reason ?? '']);
+
+    const errorsCsv =
+      errorRows.length > 0
+        ? serializeCsv(
+            ['Row', 'Full Name', 'Academic Code', 'Status', 'Reason'],
+            errorRows,
+          )
+        : null;
+
+    const batchId = randomUUID();
+    return {
+      ...(actorUserId ? {
+        batchId,
+        previewSignature: this.signImportPreview(schoolId, actorUserId, batchId, dto),
+      } : {}),
+      totalRows: rows.length,
+      validCount: rows.filter((r) => r.status === 'VALID').length,
+      duplicateCount: rows.filter((r) => r.status === 'DUPLICATE').length,
+      invalidCount: rows.filter((r) => r.status === 'INVALID').length,
+      rows,
+      errorsCsv,
+    };
+  }
+
+  private signImportPreview(
+    schoolId: string,
+    actorUserId: string,
+    batchId: string,
+    dto: BulkImportStudentsDto,
+  ) {
+    const payload = JSON.stringify(
+      [schoolId, actorUserId, batchId, dto.mode ?? 'skip_invalid', dto.students],
+      (_key, value: unknown) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+        return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+      },
+    );
+    return createHmac('sha256', getJwtSecret()).update('student-import-v1\0').update(payload).digest('hex');
+  }
+
+  async bulkImportStudents(
+    schoolId: string,
+    dto: BulkImportStudentsDto,
+    actorUserId?: string,
+    actorRoles: SchoolRole[] = [SchoolRole.SCHOOL_ADMIN],
+  ) {
+    if (dto.batchId || dto.previewSignature) {
+      if (!actorUserId || !dto.batchId || !dto.previewSignature || !/^[a-f0-9]{64}$/.test(dto.previewSignature)) {
+        throw new BadRequestException('Preview the student import before confirming');
+      }
+      const expected = this.signImportPreview(schoolId, actorUserId, dto.batchId, dto);
+      if (!timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(dto.previewSignature, 'hex'))) {
+        throw new ConflictException('Import data changed. Preview the updated batch before confirming.');
+      }
+      // Blank academic codes remain stable when the same caller retries a batch.
+      dto = {
+        ...dto,
+        students: dto.students.map((student, index) => ({
+          ...student,
+          academicCode: student.academicCode?.trim() || `STU-${createHash('sha256')
+            .update(JSON.stringify([schoolId, actorUserId, dto.batchId, index]))
+            .digest('hex').slice(0, 24).toUpperCase()}`,
+        })),
+      };
+    }
+    const atomic = dto.mode === 'all_or_nothing';
+    if (atomic) {
+      const preview = await this.previewBulkImportStudents(
+        schoolId,
+        dto,
+        actorRoles,
+      );
+      if (preview.invalidCount > 0 || preview.duplicateCount > 0) {
+        throw new BadRequestException({
+          message: 'Bulk import aborted: one or more rows failed validation',
+          invalidCount: preview.invalidCount,
+          duplicateCount: preview.duplicateCount,
+          errors: preview.rows.filter((r) => r.status !== 'VALID'),
+        });
+      }
+    }
+
     const created: Array<{
       fullName: string;
       academicCode: string;
@@ -993,38 +1625,73 @@ export class SchoolAdminService {
       reason: string;
     }> = [];
 
-    for (const item of dto.students) {
-      const code = item.academicCode?.trim();
-      if (code) {
-        const existingProfile = await this.prisma.studentProfile.findUnique({
-          where: { schoolId_academicCode: { schoolId, academicCode: code } },
-        });
-        if (existingProfile) {
+    const importRows = async (transaction?: Prisma.TransactionClient) => {
+      for (const item of dto.students) {
+        const code = item.academicCode?.trim();
+        if (code) {
+          const existingProfile = await (transaction ?? this.prisma).studentProfile.findUnique({
+            where: { schoolId_academicCode: { schoolId, academicCode: code } },
+          });
+          if (existingProfile) {
+            if (atomic) throw new ConflictException('An academic code is already registered');
+            skipped.push({
+              fullName: item.fullName,
+              academicCode: code,
+              reason: 'الرقم الأكاديمي مسجل مسبقاً',
+            });
+            continue;
+          }
+        }
+
+        try {
+          const res = await this.createStudent(
+            schoolId,
+            item,
+            transaction ? undefined : actorUserId,
+            actorRoles,
+            transaction,
+            true,
+          );
+          created.push({
+            fullName: res.fullName,
+            academicCode: res.academicCode,
+            username: res.credentials.username,
+            temporaryPassword: res.credentials.temporaryPassword,
+            parentInviteCode: res.parentInviteCode,
+          });
+        } catch (err) {
+          if (atomic) {
+            if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+              throw new ConflictException('A student identifier is already registered');
+            }
+            throw err;
+          }
           skipped.push({
             fullName: item.fullName,
             academicCode: code,
-            reason: 'الرقم الأكاديمي مسجل مسبقاً',
+            reason: err instanceof HttpException ? err.message : 'فشل تسجيل الطالب',
           });
-          continue;
         }
       }
+    };
+    if (atomic) {
+      await this.prisma.$transaction(importRows, { timeout: 120_000 });
+    } else {
+      await importRows();
+    }
 
-      try {
-        const res = await this.createStudent(schoolId, item);
-        created.push({
-          fullName: res.fullName,
-          academicCode: res.academicCode,
-          username: res.credentials.username,
-          temporaryPassword: res.credentials.temporaryPassword,
-          parentInviteCode: res.parentInviteCode,
-        });
-      } catch {
-        skipped.push({
-          fullName: item.fullName,
-          academicCode: code,
-          reason: 'اسم المستخدم مسجل مسبقاً',
-        });
-      }
+    if (actorUserId) {
+      await this.auditLog.log({
+        schoolId,
+        actorUserId,
+        action: 'STUDENT_BULK_IMPORTED',
+        entityType: 'StudentProfile',
+        metadata: {
+          mode: dto.mode ?? 'skip_invalid',
+          importedCount: created.length,
+          skippedCount: skipped.length,
+        },
+      });
     }
 
     return {
@@ -1056,6 +1723,12 @@ export class SchoolAdminService {
           where: { id: membershipId },
           data: { isActive: dto.isActive },
         });
+        if (dto.isActive === false) {
+          await tx.user.update({
+            where: { id: membership.userId },
+            data: { tokenVersion: { increment: 1 } },
+          });
+        }
       }
 
       if (dto.roles && dto.roles.length > 0) {
@@ -1073,7 +1746,6 @@ export class SchoolAdminService {
               id: true,
               username: true,
               fullName: true,
-              initialPassword: true,
               isActive: true,
             },
           },
@@ -1087,6 +1759,7 @@ export class SchoolAdminService {
     schoolId: string,
     membershipId: string,
     dto?: ResetStudentPasswordDto,
+    actorUserId?: string,
   ) {
     const membership = await this.prisma.schoolMembership.findFirst({
       where: { id: membershipId, schoolId },
@@ -1103,10 +1776,22 @@ export class SchoolAdminService {
       where: { id: membership.userId },
       data: {
         passwordHash,
-        initialPassword: newPassword,
-        mustChangePassword: false,
+        initialPassword: null,
+        mustChangePassword: true,
+        tokenVersion: { increment: 1 },
       },
     });
+
+    if (actorUserId) {
+      await this.auditLog.log({
+        schoolId,
+        actorUserId,
+        action: 'USER_PASSWORD_RESET',
+        entityType: 'User',
+        entityId: membership.userId,
+        metadata: { targetRole: 'STAFF', membershipId },
+      });
+    }
 
     return {
       username: membership.user.username,

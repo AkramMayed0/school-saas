@@ -1,6 +1,9 @@
 packages:
   - 'packages/*'
   - 'apps/*'
+overrides:
+  'cross-spawn@>=7.0.0 <7.1.1': '7.1.1'
+  'ws@>=8.0.0 <8.23.0': '8.23.1'
 allowBuilds:
   '@prisma/client': true
   '@prisma/engines': true

@@ -15,20 +15,17 @@ import {
   FileText,
   GraduationCap,
   LayoutDashboard,
-  Lock,
   MessageCircle,
   MessageSquare,
   Plus,
   RefreshCw,
   Search,
-  Send,
   Settings,
-  Unlock,
   Upload,
   Users,
   Wallet,
 } from 'lucide-react';
-import { apiFetch, AuthSession, clearSession, getSession } from '@/lib/api';
+import { API_URL, apiFetch, AuthSession, clearSession, getSession } from '@/lib/api';
 import {
   applyDocumentDirection,
   getSavedLocale,
@@ -94,8 +91,18 @@ import {
 import {
   GroupsPanel,
 } from '@/components/features/groups/GroupsPanel';
-import { exportToCsv } from '@/lib/csv';
 import { toast } from '@/components/ui/Toast';
+import {
+  CustomFieldFilterOperator,
+  normalizeCustomFieldOptions,
+} from '@school-saas/shared';
+import {
+  CustomFieldDefinition,
+  CustomFieldSchemaResponse,
+  formatCustomFieldValue,
+  SchoolFieldOverride,
+} from '@/components/features/settings/DynamicFieldsForm';
+import { CustomFieldsSettingsPanel } from '@/components/features/settings/CustomFieldsSettingsPanel';
 
 type Tab =
   | 'overview'
@@ -141,14 +148,10 @@ interface StudentItem {
   address?: string | null;
   studentPhone?: string | null;
   guardianPhone?: string | null;
+  customFields?: Record<string, unknown> | null;
+  version?: number;
   user: { id: string; username: string; fullName: string };
   classroom?: { id?: string; name: string; grade: { name: string } } | null;
-}
-
-interface StaffItem {
-  id: string;
-  user: { id: string; username: string; fullName: string };
-  roles: { role: string }[];
 }
 
 interface GroupItem {
@@ -159,29 +162,14 @@ interface GroupItem {
   _count: { members: number; posts: number };
 }
 
-interface PostItem {
-  id: string;
-  content: string;
-  allowComments: boolean;
-  isPinned: boolean;
-  createdAt: string;
-  author: { fullName: string };
-  _count: { comments: number };
-}
-
-interface CommentItem {
-  id: string;
-  content: string;
-  createdAt: string;
-  author: { fullName: string };
-}
-
 export default function SchoolDashboardPage() {
   const router = useRouter();
   const [locale, setLocale] = useState<Locale>('ar');
   const [session, setSession] = useState<AuthSession | null>(null);
   const [schoolId, setSchoolId] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
+  const [settingsSection, setSettingsSection] = useState<'profile' | 'customization'>('profile');
+  const [unsavedCustomization, setUnsavedCustomization] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -190,14 +178,41 @@ export default function SchoolDashboardPage() {
   const [parents, setParents] = useState<ParentDirectoryItem[]>([]);
   const [staff, setStaff] = useState<StaffMemberItem[]>([]);
   const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [studentFieldDefs, setStudentFieldDefs] = useState<CustomFieldDefinition[]>([]);
+  const [studentFieldOverrides, setStudentFieldOverrides] = useState<SchoolFieldOverride[]>([]);
 
   const [studentSearch, setStudentSearch] = useState('');
   const [studentClassFilter, setStudentClassFilter] = useState('');
   const [studentStatusFilter, setStudentStatusFilter] = useState<'ALL' | 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED'>('ACTIVE');
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [showAddStudent, setShowAddStudent] = useState(false);
+  const [cfFilterKey, setCfFilterKey] = useState('');
+  const [cfFilterOp, setCfFilterOp] = useState<CustomFieldFilterOperator>('eq');
+  const [cfFilterVal, setCfFilterVal] = useState('');
+  const [appliedFilter, setAppliedFilter] = useState<{ fieldKey: string; operator: CustomFieldFilterOperator; value?: string } | null>(null);
+  const [directoryPage, setDirectoryPage] = useState(1);
+  const [directory, setDirectory] = useState<{ items: StudentItem[]; total: number; page: number; limit: number } | null>(null);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [directoryError, setDirectoryError] = useState('');
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+  const columnDefinitions = studentFieldDefs.filter((field) => field.isActive && field.showInTable);
+  const visibleColumns = columnDefinitions.filter((field) => !hiddenColumns.includes(field.key)).slice(0, 6);
+  const filterFieldType = studentFieldDefs.find((field) => field.key === cfFilterKey)?.fieldType;
+  const [showCompleteness, setShowCompleteness] = useState(false);
+  const [completenessReport, setCompletenessReport] = useState<{
+    totalStudents: number;
+    missingRequiredStudentsCount: number;
+    fields: {
+      key: string;
+      labelAr: string;
+      labelEn?: string | null;
+      isRequired: boolean;
+      completedCount: number;
+      missingCount: number;
+      completionPercent: number;
+    }[];
+  } | null>(null);
   const [selectedStudent, setSelectedStudent] = useState<StudentDetailItem | null>(null);
-  const [staffSearch, setStaffSearch] = useState('');
   const [copiedCode, setCopiedCode] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -214,39 +229,6 @@ export default function SchoolDashboardPage() {
     }[]
   >([]);
   const [showAlertsModal, setShowAlertsModal] = useState(false);
-
-  const [newStudentCreds, setNewStudentCreds] = useState<{
-    fullName: string;
-    username: string;
-    temporaryPassword: string;
-    parentInviteCode: string;
-  } | null>(null);
-
-  // Academic forms
-  const [yearName, setYearName] = useState('');
-  const [gradeName, setGradeName] = useState('');
-  const [className, setClassName] = useState('');
-  const [selectedGradeId, setSelectedGradeId] = useState('');
-  const [selectedYearId, setSelectedYearId] = useState('');
-
-  // Staff form
-  const [staffName, setStaffName] = useState('');
-  const [staffUsername, setStaffUsername] = useState('');
-  const [staffPassword, setStaffPassword] = useState('');
-  const [staffRole, setStaffRole] = useState('TEACHER');
-
-  // Student form
-  const [studentName, setStudentName] = useState('');
-  const [studentClassId, setStudentClassId] = useState('');
-
-  // Groups state
-  const [groupName, setGroupName] = useState('');
-  const [groupClassId, setGroupClassId] = useState('');
-  const [activeGroup, setActiveGroup] = useState<GroupItem | null>(null);
-  const [posts, setPosts] = useState<PostItem[]>([]);
-  const [postContent, setPostContent] = useState('');
-  const [commentsByPost, setCommentsByPost] = useState<Record<string, CommentItem[]>>({});
-  const [commentDraft, setCommentDraft] = useState<Record<string, string>>({});
 
   const activeMembership = session?.memberships.find((m) => m.schoolId === schoolId);
   const activeModules = activeMembership?.activeModules || [];
@@ -265,7 +247,7 @@ export default function SchoolDashboardPage() {
       setLoading(true);
       setError('');
       try {
-        const [ov, st, sf, pr, al] = await Promise.all([
+        const [ov, st, sf, pr, al, cfSchema] = await Promise.all([
           apiFetch<OverviewData>('/school-admin/overview', { schoolId: sid }),
           apiFetch<StudentItem[]>('/school-admin/students', { schoolId: sid }),
           manageAllowed
@@ -277,14 +259,22 @@ export default function SchoolDashboardPage() {
           apiFetch<{ count: number; alerts: typeof alerts }>('/school-admin/alerts', {
             schoolId: sid,
           }).catch(() => ({ count: 0, alerts: [] })),
+          apiFetch<CustomFieldSchemaResponse>('/custom-fields?entityType=STUDENT', {
+            schoolId: sid,
+          }).catch(() => ({
+            entityType: 'STUDENT' as const,
+            definitions: [],
+            overrides: [],
+            presets: [],
+          })),
         ]);
         setOverview(ov);
         setStudents(st);
         setStaff(sf);
         setParents(pr);
         setAlerts(al.alerts);
-        if (ov.grades[0]) setSelectedGradeId((prev) => prev || ov.grades[0].id);
-        if (ov.academicYears[0]) setSelectedYearId((prev) => prev || ov.academicYears[0].id);
+        setStudentFieldDefs(cfSchema.definitions || []);
+        setStudentFieldOverrides(cfSchema.overrides || []);
 
         if (groupsEnabled) {
           const gr = await apiFetch<GroupItem[]>('/groups', { schoolId: sid });
@@ -361,205 +351,110 @@ export default function SchoolDashboardPage() {
     }
   }
 
-  async function openGroup(group: GroupItem) {
-    setActiveGroup(group);
-    const list = await apiFetch<PostItem[]>(`/groups/${group.id}/posts`, { schoolId });
-    setPosts(list);
-  }
-
-  async function loadComments(postId: string) {
-    const list = await apiFetch<CommentItem[]>(`/groups/posts/${postId}/comments`, {
-      schoolId,
-    });
-    setCommentsByPost((prev) => ({ ...prev, [postId]: list }));
-  }
-
-  async function handleCreateStudent(e: React.FormEvent) {
-    e.preventDefault();
-    setError('');
-    try {
-      const res = await apiFetch<{
-        fullName: string;
-        credentials: { username: string; temporaryPassword: string };
-        parentInviteCode: string;
-      }>('/school-admin/students', {
-        method: 'POST',
-        schoolId,
-        body: JSON.stringify({
-          fullName: studentName,
-          classroomId: studentClassId || undefined,
-        }),
-      });
-      setNewStudentCreds({
-        fullName: res.fullName,
-        username: res.credentials.username,
-        temporaryPassword: res.credentials.temporaryPassword,
-        parentInviteCode: res.parentInviteCode,
-      });
-      setStudentName('');
-      await loadAll(schoolId, Boolean(hasGroupsModule));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create student');
-    }
-  }
-
-  async function handleCreateStaff(e: React.FormEvent) {
-    e.preventDefault();
-    setError('');
-    try {
-      await apiFetch('/school-admin/staff', {
-        method: 'POST',
-        schoolId,
-        body: JSON.stringify({
-          fullName: staffName,
-          username: staffUsername,
-          password: staffPassword,
-          roles: [staffRole],
-          allClassrooms: staffRole === 'SUPERVISOR',
-        }),
-      });
-      setStaffName('');
-      setStaffUsername('');
-      setStaffPassword('');
-      await loadAll(schoolId, Boolean(hasGroupsModule));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add staff');
-    }
-  }
-
-  async function handleCreateGroup(e: React.FormEvent) {
-    e.preventDefault();
-    setError('');
-    try {
-      await apiFetch('/groups', {
-        method: 'POST',
-        schoolId,
-        body: JSON.stringify({
-          name: groupName,
-          type: 'CLASS',
-          classroomId: groupClassId || undefined,
-        }),
-      });
-      setGroupName('');
-      await loadAll(schoolId, true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create group');
-    }
-  }
-
-  async function handlePublishPost(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeGroup || !postContent.trim()) return;
-    await apiFetch(`/groups/${activeGroup.id}/posts`, {
-      method: 'POST',
-      schoolId,
-      body: JSON.stringify({ content: postContent }),
-    });
-    setPostContent('');
-    await openGroup(activeGroup);
-  }
-
-  async function handleToggleComments(post: PostItem) {
-    await apiFetch(`/groups/posts/${post.id}/settings`, {
-      method: 'PATCH',
-      schoolId,
-      body: JSON.stringify({ allowComments: !post.allowComments }),
-    });
-    if (activeGroup) await openGroup(activeGroup);
-  }
-
-  async function handleAddComment(postId: string) {
-    const text = commentDraft[postId]?.trim();
-    if (!text) return;
-    await apiFetch(`/groups/posts/${postId}/comments`, {
-      method: 'POST',
-      schoolId,
-      body: JSON.stringify({ content: text }),
-    });
-    setCommentDraft((prev) => ({ ...prev, [postId]: '' }));
-    await loadComments(postId);
-  }
-
   const activeStudents = useMemo(
     () => students.filter((s) => (s.status ?? 'ACTIVE') === 'ACTIVE'),
     [students],
   );
 
-  const filteredStudents = useMemo(() => {
-    const q = studentSearch.trim().toLowerCase();
-    return students.filter((s) => {
-      const stStatus = s.status ?? 'ACTIVE';
-      if (studentStatusFilter !== 'ALL' && stStatus !== studentStatusFilter) {
-        return false;
-      }
-      if (studentClassFilter && s.classroom?.name !== studentClassFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        s.user.fullName.toLowerCase().includes(q) ||
-        s.user.username.toLowerCase().includes(q) ||
-        s.academicCode.toLowerCase().includes(q) ||
-        s.parentInviteCode.toLowerCase().includes(q)
-      );
-    });
-  }, [students, studentSearch, studentClassFilter, studentStatusFilter]);
+  const directoryParams = useMemo(() => {
+    const params = new URLSearchParams();
+    if (studentSearch.trim()) params.set('search', studentSearch.trim());
+    if (studentClassFilter) params.set('classroomId', studentClassFilter);
+    if (studentStatusFilter !== 'ALL') params.set('status', studentStatusFilter);
+    if (appliedFilter) params.set('filters', JSON.stringify([appliedFilter]));
+    return params.toString();
+  }, [studentSearch, studentClassFilter, studentStatusFilter, appliedFilter]);
 
-  function exportStudentsCSV() {
-    exportToCsv(
-      `students-${new Date().toISOString().slice(0, 10)}.csv`,
-      isAr
-        ? [
-            'الاسم الكامل',
-            'اسم المستخدم',
-            'كلمة المرور',
-            'الرقم الأكاديمي',
-            'تاريخ الميلاد',
-            'المنطقة',
-            'السكن',
-            'جوال ولي الأمر',
-            'جوال الطالب',
-            'الفصل',
-            'كود ولي الأمر',
-          ]
-        : [
-            'Full Name',
-            'Username',
-            'Password',
-            'Academic Code',
-            'Date of Birth',
-            'District',
-            'Address',
-            'Guardian Phone',
-            'Student Phone',
-            'Classroom',
-            'Parent Code',
-          ],
-      students.map((s) => [
-        s.user.fullName,
-        s.user.username,
-        s.initialPassword ?? '',
-        s.academicCode,
-        s.birthDate ?? '',
-        s.district ?? '',
-        s.address ?? '',
-        s.guardianPhone ?? '',
-        s.studentPhone ?? '',
-        s.classroom ? `${s.classroom.grade.name} - ${s.classroom.name}` : '',
-        s.parentInviteCode,
-      ]),
-    );
+  useEffect(() => {
+    if (tab !== 'students' || !schoolId) return;
+    let current = true;
+    setDirectoryLoading(true);
+    setDirectoryError('');
+    const timer = window.setTimeout(async () => {
+      try {
+        const query = new URLSearchParams(directoryParams);
+        query.set('paginated', 'true');
+        query.set('page', String(directoryPage));
+        query.set('limit', '25');
+        const result = await apiFetch<NonNullable<typeof directory>>(
+          '/school-admin/students?' + query.toString(), { schoolId },
+        );
+        if (current) {
+          const lastPage = Math.max(1, Math.ceil(result.total / result.limit));
+          if (directoryPage > lastPage) setDirectoryPage(lastPage);
+          setDirectory(result);
+        }
+      } catch (err) {
+        if (current) {
+          setDirectory(null);
+          setDirectoryError(err instanceof Error ? err.message : 'Could not load students');
+        }
+      } finally {
+        if (current) setDirectoryLoading(false);
+      }
+    }, 230);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [directoryParams, directoryPage, schoolId, students, tab]);
+
+  const filteredStudents = directory?.items ?? [];
+
+  function applyCustomFieldFilter(fieldKey = cfFilterKey, operator = cfFilterOp, value = cfFilterVal) {
+    setDirectoryPage(1);
+    setAppliedFilter(fieldKey ? { fieldKey, operator, ...(
+      operator === 'isEmpty' || operator === 'isNotEmpty' ? {} : { value }
+    ) } : null);
   }
 
-  const filteredStaff = useMemo(() => {
-    const q = staffSearch.trim().toLowerCase();
-    if (!q) return staff;
-    return staff.filter(
-      (m) =>
-        m.user.fullName.toLowerCase().includes(q) ||
-        m.user.username.toLowerCase().includes(q),
-    );
-  }, [staff, staffSearch]);
+  async function toggleCompletenessReport() {
+    const next = !showCompleteness;
+    setShowCompleteness(next);
+    if (next && schoolId) {
+      try {
+        const res = await apiFetch<NonNullable<typeof completenessReport>>(
+          '/school-admin/students/completeness',
+          { schoolId },
+        );
+        setCompletenessReport(res);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load completeness report');
+      }
+    }
+  }
+
+  async function exportStudentsCSV() {
+    if (!schoolId) return;
+    setError('');
+    try {
+      const s = getSession();
+      const params = new URLSearchParams(directoryParams);
+      const res = await fetch(
+        `${API_URL}/school-admin/students/export${params.toString() ? `?${params.toString()}` : ''}`,
+        {
+          headers: {
+            ...(s?.accessToken ? { Authorization: `Bearer ${s.accessToken}` } : {}),
+            'x-school-id': schoolId,
+          },
+        },
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.message || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `students-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(isAr ? 'تم تصدير البيانات وتسجيل العملية' : 'Exported CSV securely');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Export failed');
+    }
+  }
 
   const isAr = locale === 'ar';
 
@@ -693,7 +588,12 @@ export default function SchoolDashboardPage() {
       userName={session?.user.fullName || ''}
       groups={navGroups}
       activeTab={tab}
-      onSelectTab={(id) => setTab(id as Tab)}
+      onSelectTab={(id) => {
+        if (tab === 'settings' && id !== tab && unsavedCustomization
+          && !window.confirm(isAr ? 'هل تريد مغادرة التخصيص دون حفظ؟' : 'Leave customization without saving?')) return;
+        if (id === 'settings' && tab !== 'settings') setSettingsSection('profile');
+        setTab(id as Tab);
+      }}
       onLogout={() => {
         clearSession();
         router.push('/login');
@@ -802,6 +702,13 @@ export default function SchoolDashboardPage() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    onClick={toggleCompletenessReport}
+                  >
+                    <span>{isAr ? 'تقرير اكتمال البيانات' : 'Completeness'}</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     onClick={exportStudentsCSV}
                     disabled={students.length === 0}
                   >
@@ -809,6 +716,50 @@ export default function SchoolDashboardPage() {
                     <span>{isAr ? 'تصدير بيانات الطلاب' : 'Export CSV'}</span>
                   </Button>
                 </div>
+
+                {showCompleteness && completenessReport && (
+                  <Surface className="p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <span className="font-semibold text-academic-text">
+                        {isAr
+                          ? `اكتمال بيانات الطلاب (${completenessReport.totalStudents} طالب — ${completenessReport.missingRequiredStudentsCount} لديهم حقول إلزامية ناقصة)`
+                          : `Student Data Completeness (${completenessReport.totalStudents} students — ${completenessReport.missingRequiredStudentsCount} missing required fields)`}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-academic-border">
+                      {completenessReport.fields.map((f) => (
+                        <div
+                          key={f.key}
+                          className="grid items-center gap-2 py-2.5 text-xs sm:grid-cols-[minmax(0,1fr)_minmax(9rem,1fr)_auto]"
+                        >
+                          <span>
+                            {isAr ? f.labelAr : f.labelEn || f.labelAr}
+                            {f.isRequired ? (isAr ? ' · إلزامي' : ' · Required') : (isAr ? ' · اختياري' : ' · Optional')}
+                          </span>
+                          <div className="space-y-1">
+                            <span className="text-academic-muted">
+                              {f.completedCount}/{completenessReport.totalStudents} ({f.completionPercent}%) · {f.missingCount} {isAr ? 'ناقص' : 'missing'}
+                            </span>
+                            <progress className="block h-1.5 w-full accent-academic-primary" aria-label={isAr ? f.labelAr : f.labelEn || f.labelAr} value={f.completionPercent} max={100} />
+                          </div>
+                          {f.missingCount > 0 && (
+                            <Button type="button" size="sm" variant="secondary" onClick={() => {
+                              setCfFilterKey(f.key);
+                              setCfFilterOp('isEmpty');
+                              setCfFilterVal('');
+                              setStudentSearch('');
+                              setStudentClassFilter('');
+                              setStudentStatusFilter(canManageSchool ? 'ALL' : 'ACTIVE');
+                              void applyCustomFieldFilter(f.key, 'isEmpty', '');
+                            }}>
+                              {isAr ? `عرض الناقص (${f.missingCount})` : `View missing (${f.missingCount})`}
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </Surface>
+                )}
 
                 {showBulkImport && overview && (
                   <BulkImportStudentsPanel
@@ -829,19 +780,21 @@ export default function SchoolDashboardPage() {
                     <Input
                       placeholder={isAr ? 'بحث بالاسم أو اسم المستخدم أو الكود...' : 'Search students, username, or code...'}
                       value={studentSearch}
-                      onChange={(e) => setStudentSearch(e.target.value)}
+                      aria-label={isAr ? "البحث عن طالب" : "Search students"}
+                      onChange={(e) => { setStudentSearch(e.target.value); setDirectoryPage(1); }}
                       className="ps-8 h-8 text-[12px] w-full"
                     />
                   </div>
                   <div className="w-56 shrink-0">
                     <Select
                       value={studentClassFilter}
-                      onChange={(e) => setStudentClassFilter(e.target.value)}
+                      aria-label={isAr ? "الفصل" : "Classroom"}
+                      onChange={(e) => { setStudentClassFilter(e.target.value); setDirectoryPage(1); }}
                       className="h-8 text-[12px]"
                     >
                       <option value="">{isAr ? 'جميع الفصول' : 'All Classrooms'}</option>
                       {overview?.classrooms.map((c) => (
-                        <option key={c.id} value={c.name}>
+                        <option key={c.id} value={c.id}>
                           {c.grade.name} — {c.name}
                         </option>
                       ))}
@@ -859,7 +812,8 @@ export default function SchoolDashboardPage() {
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setStudentStatusFilter(opt.id)}
+                        aria-pressed={studentStatusFilter === opt.id}
+                        onClick={() => { setStudentStatusFilter(opt.id); setDirectoryPage(1); }}
                         className={`px-2.5 py-1 rounded-[3px] text-[11px] font-medium transition-colors ${
                           studentStatusFilter === opt.id
                             ? 'bg-academic-surface text-academic-primary shadow-2xs border border-academic-border/60'
@@ -872,7 +826,146 @@ export default function SchoolDashboardPage() {
                   </div>
                 </div>
 
-                {filteredStudents.length === 0 ? (
+                {studentFieldDefs.some((d) => d.isActive) && (
+                  <div className="flex flex-wrap items-center gap-2 w-full">
+                    <div className="w-48">
+                      <Select
+                        aria-label={isAr ? "حقل التصفية" : "Filter field"}
+                        value={cfFilterKey}
+                        onChange={(e) => {
+                          setCfFilterKey(e.target.value);
+                          const field = studentFieldDefs.find((def) => def.key === e.target.value);
+                          setCfFilterOp(field?.fieldType === 'MULTI_SELECT' ? 'in' : 'eq');
+                          setCfFilterVal('');
+                        }}
+                        className="h-8 text-[12px]"
+                      >
+                        <option value="">{isAr ? 'تصفية بحقل مخصص...' : 'Filter by custom field...'}</option>
+                        {studentFieldDefs
+                          .filter((d) => d.isActive)
+                          .map((d) => (
+                            <option key={d.id} value={d.key}>
+                              {isAr ? d.labelAr : d.labelEn || d.labelAr}
+                            </option>
+                          ))}
+                      </Select>
+                    </div>
+                    {cfFilterKey && (
+                      <>
+                        <div className="w-36">
+                          <Select
+                            aria-label={isAr ? "شرط التصفية" : "Filter operator"}
+                            value={cfFilterOp}
+                            onChange={(e) => setCfFilterOp(e.target.value as CustomFieldFilterOperator)}
+                            className="h-8 text-[12px]"
+                          >
+                            {filterFieldType === 'MULTI_SELECT'
+                              ? <option value="in">{isAr ? 'يتضمن الخيار' : 'Includes choice'}</option>
+                              : <option value="eq">{isAr ? 'يساوي' : 'Equals'}</option>}
+                            {['TEXT', 'TEXTAREA', 'EMAIL', 'PHONE'].includes(filterFieldType ?? '') && (
+                              <option value="contains">{isAr ? 'يحتوي' : 'Contains'}</option>
+                            )}
+                            {(filterFieldType === 'NUMBER' || filterFieldType === 'DATE') && (
+                              <>
+                                <option value="gt">{isAr ? 'أكبر من' : 'Greater than'}</option>
+                                <option value="gte">{isAr ? 'أكبر من أو يساوي' : 'Greater than or equal'}</option>
+                                <option value="lt">{isAr ? 'أصغر من' : 'Less than'}</option>
+                                <option value="lte">{isAr ? 'أصغر من أو يساوي' : 'Less than or equal'}</option>
+                              </>
+                            )}
+                            <option value="isEmpty">{isAr ? 'فارغ' : 'Is Empty'}</option>
+                            <option value="isNotEmpty">{isAr ? 'مكتمل' : 'Is Not Empty'}</option>
+                          </Select>
+                        </div>
+                        {cfFilterOp !== 'isEmpty' && cfFilterOp !== 'isNotEmpty' && (() => {
+                          const def = studentFieldDefs.find((d) => d.key === cfFilterKey);
+                          if (def && (def.fieldType === 'SELECT' || def.fieldType === 'MULTI_SELECT')) {
+                            const opts = normalizeCustomFieldOptions(def.optionsJson);
+                            return (
+                              <div className="w-44">
+                                <Select
+                                  value={cfFilterVal}
+                                  onChange={(e) => setCfFilterVal(e.target.value)}
+                                  className="h-8 text-[12px]"
+                                >
+                                  <option value="">{isAr ? 'اختر...' : 'Select...'}</option>
+                                  {opts.map((o) => (
+                                    <option key={o.id} value={o.id}>
+                                      {isAr ? o.labelAr : o.labelEn || o.labelAr}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                            );
+                          }
+                          if (filterFieldType === 'BOOLEAN') {
+                            return (
+                              <Select value={cfFilterVal} onChange={(e) => setCfFilterVal(e.target.value)} className="h-8 text-[12px] w-44">
+                                <option value="">{isAr ? 'اختر...' : 'Select...'}</option>
+                                <option value="true">{isAr ? 'نعم' : 'Yes'}</option>
+                                <option value="false">{isAr ? 'لا' : 'No'}</option>
+                              </Select>
+                            );
+                          }
+                          return (
+                            <Input
+                              type={filterFieldType === 'DATE' ? 'date' : filterFieldType === 'NUMBER' ? 'number' : 'text'}
+                              step={filterFieldType === 'NUMBER' ? 'any' : undefined}
+                              value={cfFilterVal}
+                              onChange={(e) => setCfFilterVal(e.target.value)}
+                              placeholder={isAr ? 'القيمة...' : 'Value...'}
+                              className="h-8 text-[12px] w-44"
+                            />
+                          );
+                        })()}
+                        <Button type="button" size="sm" disabled={!cfFilterVal && cfFilterOp !== 'isEmpty' && cfFilterOp !== 'isNotEmpty'} onClick={() => void applyCustomFieldFilter()}>
+                          {isAr ? 'تطبيق التصفية' : 'Apply Filter'}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setCfFilterKey('');
+                            setCfFilterVal('');
+                            applyCustomFieldFilter('');
+                          }}
+                        >
+                          {isAr ? 'إلغاء' : 'Reset'}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {appliedFilter && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs" role="status">
+                    <Badge tone="primary">{isAr ? 'تصفية مفعلة' : 'Filter applied'}</Badge>
+                    <span>{studentFieldDefs.find((field) => field.key === appliedFilter.fieldKey)?.[isAr ? 'labelAr' : 'labelEn'] || studentFieldDefs.find((field) => field.key === appliedFilter.fieldKey)?.labelAr}</span>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => { setCfFilterKey(''); setCfFilterVal(''); applyCustomFieldFilter(''); }}>{isAr ? 'مسح التصفية' : 'Clear filter'}</Button>
+                  </div>
+                )}
+                {columnDefinitions.length > 0 && (
+                  <details className="rounded border border-academic-border px-3 py-2 text-xs">
+                    <summary className="cursor-pointer font-medium">{isAr ? 'أعمدة الجدول' : 'Table columns'}</summary>
+                    <div className="mt-2 flex flex-wrap gap-3">
+                      {columnDefinitions.map((field) => (
+                        <label key={field.key} className="flex items-center gap-1.5">
+                          <input type="checkbox" checked={visibleColumns.some((column) => column.key === field.key)}
+                            disabled={visibleColumns.length >= 6 && !visibleColumns.some((column) => column.key === field.key)}
+                            onChange={(event) => setHiddenColumns((previous) => {
+                              const visible = new Set(visibleColumns.map((column) => column.key));
+                              if (event.target.checked) visible.add(field.key); else visible.delete(field.key);
+                              return [...previous.filter((key) => !columnDefinitions.some((column) => column.key === key)), ...columnDefinitions.filter((column) => !visible.has(column.key)).map((column) => column.key)];
+                            })} />
+                          {isAr ? field.labelAr : field.labelEn || field.labelAr}
+                        </label>
+                      ))}
+                    </div>
+                  </details>
+                )}
+                <ErrorBanner message={directoryError} />
+                {directoryError ? null : directoryLoading ? <p role="status" className="text-xs text-academic-muted">{isAr ? 'جاري تحميل الطلاب…' : 'Loading students…'}</p> : filteredStudents.length === 0 ? (
                   <EmptyState title={isAr ? 'لا يوجد طلاب مطابقون' : 'No matching students'} />
                 ) : (
                   <Surface className="overflow-x-auto">
@@ -882,6 +975,11 @@ export default function SchoolDashboardPage() {
                           <th className="py-2.5 px-3 text-start">{isAr ? 'الطالب' : 'Student'}</th>
                           <th className="py-2.5 px-3 text-start">{isAr ? 'اسم المستخدم' : 'Username'}</th>
                           <th className="py-2.5 px-3 text-start">{isAr ? 'الفصل' : 'Classroom'}</th>
+                          {visibleColumns.map((d) => (
+                              <th key={d.id} className="py-2.5 px-3 text-start">
+                                {isAr ? d.labelAr : d.labelEn || d.labelAr}
+                              </th>
+                            ))}
                           <th className="py-2.5 px-3 text-start">{isAr ? 'كود ولي الأمر' : 'Parent Code'}</th>
                         </tr>
                       </thead>
@@ -913,6 +1011,11 @@ export default function SchoolDashboardPage() {
                                 ? `${st.classroom.grade.name} — ${st.classroom.name}`
                                 : '—'}
                             </td>
+                            {visibleColumns.map((d) => (
+                                <td key={d.id} className="py-2.5 px-3 text-[12px] text-academic-text">
+                                  {formatCustomFieldValue(d, st.customFields?.[d.key], isAr)}
+                                </td>
+                              ))}
                             <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
                               <div className="flex items-center gap-1.5">
                                 <button
@@ -952,6 +1055,14 @@ export default function SchoolDashboardPage() {
                   </Surface>
                 )}
               </div>
+            )}
+
+            {tab === 'students' && directory && directory.total > 0 && (
+              <nav aria-label={isAr ? 'صفحات الطلاب' : 'Student pages'} className="flex items-center justify-between gap-3 text-xs">
+                <Button type="button" variant="secondary" size="sm" disabled={directoryLoading || directoryPage <= 1} onClick={() => setDirectoryPage((page) => page - 1)}>{isAr ? 'السابق' : 'Previous'}</Button>
+                <span role="status">{directory.page} / {Math.ceil(directory.total / directory.limit)} · {directory.total} {isAr ? 'طالب' : 'students'}</span>
+                <Button type="button" variant="secondary" size="sm" disabled={directoryLoading || directoryPage * directory.limit >= directory.total} onClick={() => setDirectoryPage((page) => page + 1)}>{isAr ? 'التالي' : 'Next'}</Button>
+              </nav>
             )}
 
             {tab === 'groups' && overview && (
@@ -1025,15 +1136,45 @@ export default function SchoolDashboardPage() {
             {tab === 'settings' && (
               <div className="space-y-4">
                 <PageHeader
-                  title={isAr ? 'الإعدادات والملف الشخصي' : 'Settings & Profile'}
+                  title={isAr ? 'الإعدادات' : 'Settings'}
                   subtitle={
-                    isAr
-                      ? 'إدارة بيانات حسابك الشخصي وكلمة المرور وتفضيلات اللغة'
-                      : 'Manage your profile, password, and workspace preferences'
+                    canManageSchool && settingsSection === 'customization'
+                      ? (isAr ? 'إدارة الحقول واستمارة تسجيل الطلاب' : 'Manage student fields and the enrollment form')
+                      : (isAr ? 'إدارة الحساب وتفضيلات اللغة' : 'Manage your account and language preferences')
                   }
                 />
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {canManageSchool && (
+                  <nav aria-label={isAr ? 'أقسام الإعدادات' : 'Settings sections'}
+                    className="flex flex-wrap gap-2 border-b border-academic-border pb-2">
+                    <Button type="button" size="sm"
+                      variant={settingsSection === 'profile' ? 'primary' : 'secondary'}
+                      aria-pressed={settingsSection === 'profile'}
+                      onClick={() => {
+                        if (settingsSection === 'customization' && unsavedCustomization
+                          && !window.confirm(isAr ? 'هل تريد مغادرة التخصيص دون حفظ؟' : 'Leave customization without saving?')) return;
+                        setSettingsSection('profile');
+                      }}>
+                      {isAr ? 'الملف الشخصي' : 'My profile'}
+                    </Button>
+                    <Button type="button" size="sm"
+                      variant={settingsSection === 'customization' ? 'primary' : 'secondary'}
+                      aria-pressed={settingsSection === 'customization'}
+                      onClick={() => setSettingsSection('customization')}>
+                      {isAr ? 'تخصيص بيانات الطلاب' : 'Student customization'}
+                    </Button>
+                  </nav>
+                )}
+
+                {canManageSchool && settingsSection === 'customization' ? (
+                  <CustomFieldsSettingsPanel
+                    schoolId={schoolId}
+                    locale={locale}
+                    onUnsavedChange={setUnsavedCustomization}
+                    onSchemaChanged={() => loadAll(schoolId, Boolean(hasGroupsModule))}
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* Profile Card */}
                   <Surface className="p-4 space-y-3">
                     <h3 className="text-[14px] font-semibold text-academic-text border-b border-academic-border pb-2">
@@ -1110,7 +1251,8 @@ export default function SchoolDashboardPage() {
                       </Button>
                     </form>
                   </Surface>
-                </div>
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -1123,6 +1265,8 @@ export default function SchoolDashboardPage() {
         schoolName={activeMembership?.schoolName}
         classrooms={overview?.classrooms || []}
         activeModules={activeModules}
+        customFieldDefs={studentFieldDefs}
+        fieldOverrides={studentFieldOverrides}
         locale={locale}
         onClose={() => setSelectedStudent(null)}
         onUpdated={() => loadAll(schoolId, Boolean(hasGroupsModule))}
@@ -1132,6 +1276,8 @@ export default function SchoolDashboardPage() {
         open={showAddStudent}
         schoolId={schoolId}
         classrooms={overview?.classrooms || []}
+        customFieldDefs={studentFieldDefs}
+        fieldOverrides={studentFieldOverrides}
         locale={locale}
         onClose={() => setShowAddStudent(false)}
         onCreated={() => loadAll(schoolId, Boolean(hasGroupsModule))}

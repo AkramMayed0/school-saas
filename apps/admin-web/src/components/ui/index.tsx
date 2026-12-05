@@ -266,6 +266,8 @@ export function Modal({
   subtitle,
   maxWidthClass = 'max-w-sm',
   overflowClass = 'overflow-y-auto',
+  manageFocus = false,
+  closeLabel = 'Close',
   onClose,
   children,
 }: {
@@ -274,29 +276,67 @@ export function Modal({
   subtitle?: string;
   maxWidthClass?: string;
   overflowClass?: string;
+  manageFocus?: boolean;
+  closeLabel?: string;
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const dialog = React.useRef<HTMLDivElement>(null);
+  const close = React.useRef(onClose);
+  const titleId = React.useId();
+  React.useEffect(() => { close.current = onClose; }, [onClose]);
+  React.useEffect(() => {
+    const panel = dialog.current;
+    if (!open || !manageFocus || !panel) return;
+    const previous = document.activeElement;
+    const focusable = () => Array.from(panel.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [href]',
+    )).filter((element) => element.getClientRects().length > 0);
+    panel.focus();
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close.current();
+      }
+      if (event.key !== 'Tab') return;
+      const [first, ...rest] = focusable();
+      const last = rest.at(-1) || first;
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !panel?.contains(document.activeElement))) {
+        event.preventDefault();
+        first?.focus();
+      }
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('keydown', handleKey);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [open, manageFocus]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/25 p-4">
-      <Surface className={`w-full ${maxWidthClass} p-5 space-y-4 max-h-[85vh] flex flex-col`}>
+      <div ref={dialog} role={manageFocus ? 'dialog' : undefined} aria-modal={manageFocus || undefined}
+        aria-labelledby={manageFocus ? titleId : undefined} tabIndex={manageFocus ? -1 : undefined}
+        className={`bg-academic-surface border border-academic-border rounded-[6px] w-full ${maxWidthClass} p-5 space-y-4 max-h-[85vh] flex flex-col`}>
         <div className="flex items-center justify-between border-b border-academic-border pb-3">
           <div>
-            <h3 className="text-[14px] font-semibold text-academic-text">{title}</h3>
+            <h3 id={titleId} className="text-[14px] font-semibold text-academic-text">{title}</h3>
             {subtitle && <p className="text-[11px] text-academic-muted mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1 rounded-[4px] border border-academic-border text-academic-muted hover:text-academic-text"
-            aria-label="Close"
+            aria-label={closeLabel}
           >
             <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
         </div>
         <div className={`flex-1 ${overflowClass}`}>{children}</div>
-      </Surface>
+      </div>
     </div>
   );
 }

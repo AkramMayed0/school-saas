@@ -36,10 +36,12 @@ export class AccessScopeService {
   }
 
   /**
-   * Returns `null` if the user has unrestricted classroom access in the school,
-   * or an array of accessible `classroomId`s otherwise.
+   * Returns `null` if the user has unrestricted staff classroom access in the school,
+   * or an array of `classroomId`s accessible via STAFF roles (`SUPERVISOR` / `TEACHER`).
+   * Never includes `STUDENT` or `PARENT` classrooms so multi-role users cannot
+   * escalate into staff privileges for their own/child's classroom.
    */
-  async getScopedClassroomIds(
+  async getStaffScopedClassroomIds(
     schoolId: string,
     userId: string,
     roles: SchoolRole[],
@@ -56,11 +58,14 @@ export class AccessScopeService {
         where: { userId_schoolId: { userId, schoolId } },
         include: { supervisorScopes: true },
       });
-      if (membership?.supervisorScopes.some((s) => s.allClassrooms)) {
+      if (!membership || !membership.isActive) {
+        return [];
+      }
+      if (membership.supervisorScopes.some((s) => s.allClassrooms)) {
         return null;
       }
       const gradeIds: string[] = [];
-      for (const sc of membership?.supervisorScopes ?? []) {
+      for (const sc of membership.supervisorScopes) {
         if (sc.classroomId) ids.add(sc.classroomId);
         if (sc.gradeId) gradeIds.push(sc.gradeId);
       }
@@ -97,6 +102,30 @@ export class AccessScopeService {
       for (const r of homerooms) ids.add(r.id);
       for (const s of slotRooms) ids.add(s.classroomId);
     }
+
+    return Array.from(ids);
+  }
+
+  /**
+   * Returns `null` if the user has unrestricted classroom access in the school,
+   * or an array of accessible `classroomId`s across all their active roles.
+   */
+  async getScopedClassroomIds(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+  ): Promise<string[] | null> {
+    const staffScoped = await this.getStaffScopedClassroomIds(
+      schoolId,
+      userId,
+      roles,
+    );
+    if (staffScoped === null) {
+      return null;
+    }
+
+    const ids = new Set<string>(staffScoped);
+    const roleSet = new Set(roles);
 
     if (roleSet.has(SchoolRole.STUDENT)) {
       const ownStudent = await this.prisma.studentProfile.findFirst({
@@ -152,6 +181,50 @@ export class AccessScopeService {
     return Array.from(ids);
   }
 
+  async hasStaffAccessToClassroom(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    classroomId: string,
+  ): Promise<boolean> {
+    if (!this.isStaff(roles)) {
+      return false;
+    }
+    const scopedIds = await this.getStaffScopedClassroomIds(
+      schoolId,
+      userId,
+      roles,
+    );
+    return scopedIds === null || scopedIds.includes(classroomId);
+  }
+
+  async assertCanAccessStaffClassroom(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    classroomId: string,
+  ): Promise<void> {
+    const classroom = await this.prisma.classroom.findFirst({
+      where: { id: classroomId, schoolId },
+      select: { id: true },
+    });
+    if (!classroom) {
+      throw new NotFoundException('Classroom not found in this school');
+    }
+
+    const allowed = await this.hasStaffAccessToClassroom(
+      schoolId,
+      userId,
+      roles,
+      classroomId,
+    );
+    if (!allowed) {
+      throw new ForbiddenException(
+        'You do not have staff access to this classroom',
+      );
+    }
+  }
+
   async assertCanAccessClassroom(
     schoolId: string,
     userId: string,
@@ -191,7 +264,7 @@ export class AccessScopeService {
     }
 
     if (this.isStaff(roles)) {
-      const scopedClassrooms = await this.getScopedClassroomIds(
+      const scopedClassrooms = await this.getStaffScopedClassroomIds(
         schoolId,
         userId,
         roles,

@@ -1,19 +1,25 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   Patch,
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
-import { SchoolRole } from '@prisma/client';
+import type { Response } from 'express';
+import { SchoolRole, StudentStatus } from '@prisma/client';
+import type { CustomFieldFilterInput } from '@school-saas/shared';
 import { AuthUserPayload, CurrentUser } from '../decorators/current-user.decorator';
 import { Roles } from '../decorators/roles.decorator';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RateLimit, RateLimitGuard } from '../guards/rate-limit.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import {
   BulkImportStudentsDto,
@@ -138,10 +144,131 @@ export class SchoolAdminController {
   @Post('parents/:userId/reset-password')
   resetParentPassword(
     @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
     @Param('userId') userId: string,
     @Body() dto: ResetStudentPasswordDto,
   ) {
-    return this.schoolAdminService.resetParentPassword(req.schoolId, userId, dto);
+    return this.schoolAdminService.resetParentPassword(
+      req.schoolId,
+      userId,
+      dto,
+      user.userId,
+    );
+  }
+
+  private parseFiltersParam(raw?: string): CustomFieldFilterInput[] | undefined {
+    if (!raw || !raw.trim()) return undefined;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        throw new Error('filters must be an array');
+      }
+      return parsed as CustomFieldFilterInput[];
+    } catch {
+      throw new BadRequestException('Invalid filters JSON parameter');
+    }
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @UseGuards(RateLimitGuard)
+  @RateLimit(20, 60)
+  @Get('students/export')
+  async exportStudentsCsv(
+    @Req()
+    req: {
+      schoolId: string;
+      schoolRoles: SchoolRole[];
+      ip?: string;
+      headers?: Record<string, string | string[] | undefined>;
+    },
+    @CurrentUser() user: AuthUserPayload,
+    @Res() res: Response,
+    @Query('classroomId') classroomId?: string,
+    @Query('status') status?: StudentStatus,
+    @Query('search') search?: string,
+    @Query('filters') filters?: string,
+  ) {
+    const ua = req.headers?.['user-agent'];
+    const result = await this.schoolAdminService.exportStudentsCsv(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      {
+        ipAddress: req.ip ?? null,
+        userAgent: typeof ua === 'string' ? ua : null,
+      },
+      {
+        classroomId: classroomId?.trim() || undefined,
+        status: status || undefined,
+        search: search?.trim() || undefined,
+        filters: this.parseFiltersParam(filters),
+      },
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.filename}"`,
+    );
+    return res.send(result.csv);
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Get('students/completeness')
+  getStudentCompleteness(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+    @Query('classroomId') classroomId?: string,
+  ) {
+    return this.schoolAdminService.getStudentCompletenessReport(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      classroomId?.trim() || undefined,
+    );
+  }
+
+  @Get('students/import-template')
+  async getImportTemplate(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @Res() res: Response,
+  ) {
+    const result = await this.schoolAdminService.getStudentImportTemplateCsv(
+      req.schoolId,
+      req.schoolRoles,
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.filename}"`,
+    );
+    return res.send(result.csv);
+  }
+
+  @UseGuards(RateLimitGuard)
+  @RateLimit(20, 60)
+  @Post('students/bulk-preview')
+  @Header('Cache-Control', 'no-store')
+  previewBulkImportStudents(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @Body() dto: BulkImportStudentsDto,
+    @CurrentUser() user: AuthUserPayload,
+  ) {
+    return this.schoolAdminService.previewBulkImportStudents(
+      req.schoolId,
+      dto,
+      req.schoolRoles,
+      user.userId,
+    );
   }
 
   @Roles(
@@ -152,24 +279,60 @@ export class SchoolAdminController {
   )
   @Get('students')
   listStudents(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
+    @Query('classroomId') classroomId?: string,
+    @Query('status') status?: StudentStatus,
+    @Query('search') search?: string,
+    @Query('filters') filters?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('paginated') paginated?: string,
   ) {
-    return this.schoolAdminService.listStudents(req.schoolId, user.userId);
+    return this.schoolAdminService.listStudents(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      {
+        classroomId: classroomId?.trim() || undefined,
+        status: status || undefined,
+        search: search?.trim() || undefined,
+        filters: this.parseFiltersParam(filters),
+        page: page ? Number(page) : undefined,
+        limit: limit ? Number(limit) : undefined,
+        paginated: paginated === 'true',
+      },
+    );
   }
 
   @Post('students')
-  createStudent(@Req() req: { schoolId: string }, @Body() dto: CreateStudentDto) {
-    return this.schoolAdminService.createStudent(req.schoolId, dto);
+  createStudent(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+    @Body() dto: CreateStudentDto,
+  ) {
+    return this.schoolAdminService.createStudent(
+      req.schoolId,
+      dto,
+      user.userId,
+      req.schoolRoles,
+    );
   }
 
   @Patch('students/:id')
   updateStudent(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: UpdateStudentDto,
   ) {
-    return this.schoolAdminService.updateStudent(req.schoolId, id, dto);
+    return this.schoolAdminService.updateStudent(
+      req.schoolId,
+      id,
+      dto,
+      user.userId,
+      req.schoolRoles,
+    );
   }
 
   @Post('students/:id/regenerate-code')
@@ -180,21 +343,38 @@ export class SchoolAdminController {
     return this.schoolAdminService.regenerateParentCode(req.schoolId, id);
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(15, 60)
   @Post('students/:id/reset-password')
   resetStudentPassword(
     @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: ResetStudentPasswordDto,
   ) {
-    return this.schoolAdminService.resetStudentPassword(req.schoolId, id, dto);
+    return this.schoolAdminService.resetStudentPassword(
+      req.schoolId,
+      id,
+      dto,
+      user.userId,
+    );
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(10, 60)
   @Post('students/bulk')
+  @Header('Cache-Control', 'no-store')
   bulkImportStudents(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Body() dto: BulkImportStudentsDto,
   ) {
-    return this.schoolAdminService.bulkImportStudents(req.schoolId, dto);
+    return this.schoolAdminService.bulkImportStudents(
+      req.schoolId,
+      dto,
+      user.userId,
+      req.schoolRoles,
+    );
   }
 
   @Patch('staff/:id')
@@ -209,10 +389,16 @@ export class SchoolAdminController {
   @Post('staff/:id/reset-password')
   resetStaffPassword(
     @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: ResetStudentPasswordDto,
   ) {
-    return this.schoolAdminService.resetStaffPassword(req.schoolId, id, dto);
+    return this.schoolAdminService.resetStaffPassword(
+      req.schoolId,
+      id,
+      dto,
+      user.userId,
+    );
   }
 
   @Roles(
