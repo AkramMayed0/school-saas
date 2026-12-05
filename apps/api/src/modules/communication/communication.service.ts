@@ -5,7 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
-import { ModuleKey } from '@prisma/client';
+import { ModuleKey, Prisma, SchoolRole } from '@prisma/client';
+import { AccessScopeService } from '../../core/access-scope/access-scope.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CommunicationGateway } from './communication.gateway';
 import {
@@ -19,9 +20,15 @@ export class CommunicationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly gateway: CommunicationGateway,
+    private readonly accessScope: AccessScopeService,
   ) {}
 
-  async listContacts(schoolId: string, currentUserId: string) {
+  async listContacts(
+    schoolId: string,
+    currentUserId: string,
+    schoolRoles: SchoolRole[],
+  ) {
+    const callerIsStaff = this.accessScope.isStaff(schoolRoles);
     const memberships = await this.prisma.schoolMembership.findMany({
       where: {
         schoolId,
@@ -34,19 +41,25 @@ export class CommunicationService {
       },
     });
 
-    return memberships.map((m) => ({
-      userId: m.user.id,
-      fullName: m.user.fullName,
-      username: m.user.username,
-      roles: m.roles.map((r) => r.role),
-    }));
+    return memberships
+      .filter((m) =>
+        callerIsStaff
+          ? true
+          : this.accessScope.isStaff(m.roles.map((r) => r.role)),
+      )
+      .map((m) => ({
+        userId: m.user.id,
+        fullName: m.user.fullName,
+        username: m.user.username,
+        roles: m.roles.map((r) => r.role),
+      }));
   }
 
   async listConversations(schoolId: string, userId: string) {
     const conversations = await this.prisma.conversation.findMany({
       where: {
         schoolId,
-        participants: { some: { userId } },
+        participants: { some: { userId, archivedAt: null } },
       },
       include: {
         participants: {
@@ -63,12 +76,18 @@ export class CommunicationService {
     });
 
     return conversations.map((c) => {
+      const me = c.participants.find((p) => p.userId === userId);
       const other = c.participants.find((p) => p.userId !== userId)?.user ?? null;
+      const latest = c.messages[0] ?? null;
+      const lastMessage =
+        latest && (!me?.clearedAt || latest.createdAt > me.clearedAt)
+          ? latest
+          : null;
       return {
         id: c.id,
         schoolId: c.schoolId,
         otherUser: other,
-        lastMessage: c.messages[0] ?? null,
+        lastMessage,
         updatedAt: c.updatedAt,
       };
     });
@@ -77,6 +96,7 @@ export class CommunicationService {
   async startOrGetConversation(
     schoolId: string,
     userId: string,
+    schoolRoles: SchoolRole[],
     targetUserId: string,
   ) {
     if (userId === targetUserId) {
@@ -85,9 +105,20 @@ export class CommunicationService {
 
     const targetMembership = await this.prisma.schoolMembership.findUnique({
       where: { userId_schoolId: { userId: targetUserId, schoolId } },
+      include: { roles: true },
     });
     if (!targetMembership || !targetMembership.isActive) {
       throw new NotFoundException('Target user is not an active member of this school');
+    }
+
+    const callerIsStaff = this.accessScope.isStaff(schoolRoles);
+    const targetIsStaff = this.accessScope.isStaff(
+      targetMembership.roles.map((r) => r.role),
+    );
+    if (!callerIsStaff && !targetIsStaff) {
+      throw new ForbiddenException(
+        'Students and parents can only start direct conversations with school staff',
+      );
     }
 
     const existing = await this.prisma.conversation.findFirst({
@@ -108,6 +139,13 @@ export class CommunicationService {
     });
 
     if (existing) {
+      const myParticipant = existing.participants.find((p) => p.userId === userId);
+      if (myParticipant?.archivedAt) {
+        await this.prisma.conversationParticipant.update({
+          where: { id: myParticipant.id },
+          data: { archivedAt: null },
+        });
+      }
       return existing;
     }
 
@@ -144,7 +182,12 @@ export class CommunicationService {
     });
 
     return this.prisma.directMessage.findMany({
-      where: { conversationId },
+      where: {
+        conversationId,
+        ...(participant.clearedAt
+          ? { createdAt: { gt: participant.clearedAt } }
+          : {}),
+      },
       include: {
         sender: { select: { id: true, fullName: true, username: true } },
       },
@@ -168,6 +211,9 @@ export class CommunicationService {
     if (msg.senderId !== userId) {
       throw new ForbiddenException('You can only edit your own messages');
     }
+    if (msg.deletedAt) {
+      throw new BadRequestException('Cannot edit a deleted message');
+    }
     return this.prisma.directMessage.update({
       where: { id: messageId },
       data: { content: content.trim() },
@@ -188,7 +234,19 @@ export class CommunicationService {
     ) {
       throw new NotFoundException('Message not found');
     }
-    await this.prisma.directMessage.delete({ where: { id: messageId } });
+    if (msg.senderId !== userId) {
+      throw new ForbiddenException('You can only delete your own messages');
+    }
+    if (!msg.deletedAt) {
+      await this.prisma.directMessage.update({
+        where: { id: messageId },
+        data: {
+          deletedAt: new Date(),
+          content: 'تم حذف هذه الرسالة',
+          attachments: Prisma.DbNull,
+        },
+      });
+    }
     return { success: true };
   }
 
@@ -197,17 +255,22 @@ export class CommunicationService {
     conversationId: string,
     userId: string,
   ) {
-    const conv = await this.prisma.conversation.findFirst({
-      where: {
-        id: conversationId,
-        schoolId,
-        participants: { some: { userId } },
-      },
+    const participant = await this.prisma.conversationParticipant.findUnique({
+      where: { conversationId_userId: { conversationId, userId } },
+      include: { conversation: { select: { schoolId: true } } },
     });
-    if (!conv) {
+    if (!participant || participant.conversation.schoolId !== schoolId) {
       throw new NotFoundException('Conversation not found');
     }
-    await this.prisma.conversation.delete({ where: { id: conversationId } });
+    const now = new Date();
+    await this.prisma.conversationParticipant.update({
+      where: { id: participant.id },
+      data: {
+        archivedAt: now,
+        clearedAt: now,
+        lastReadAt: now,
+      },
+    });
     return { success: true };
   }
 
@@ -247,6 +310,11 @@ export class CommunicationService {
       await tx.conversation.update({
         where: { id: conversationId },
         data: { updatedAt: new Date() },
+      });
+
+      await tx.conversationParticipant.updateMany({
+        where: { conversationId, archivedAt: { not: null } },
+        data: { archivedAt: null },
       });
 
       return msg;

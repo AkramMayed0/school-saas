@@ -41,10 +41,14 @@ export class CommunicationController {
 
   @Get('contacts')
   listContacts(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
   ) {
-    return this.communicationService.listContacts(req.schoolId, user.userId);
+    return this.communicationService.listContacts(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+    );
   }
 
   @Get('conversations')
@@ -57,13 +61,14 @@ export class CommunicationController {
 
   @Post('conversations')
   startConversation(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
     @Body() dto: StartConversationDto,
   ) {
     return this.communicationService.startOrGetConversation(
       req.schoolId,
       user.userId,
+      req.schoolRoles,
       dto.targetUserId,
     );
   }
