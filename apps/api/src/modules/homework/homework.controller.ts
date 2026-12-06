@@ -1,14 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Patch,
-  Post,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
@@ -22,6 +12,7 @@ import {
   GradeSubmissionDto,
   SubmitHomeworkDto,
   UpdateExamGradeDto,
+  UpdateGradingConfigDto,
   UpdateHomeworkDto,
 } from './dto/homework.dto';
 import { HomeworkService } from './homework.service';
@@ -39,6 +30,27 @@ import { HomeworkService } from './homework.service';
 @Controller('homework')
 export class HomeworkController {
   constructor(private readonly homeworkService: HomeworkService) {}
+
+  @Get('grading-config')
+  getGradingConfig(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+  ) {
+    return this.homeworkService.getGradingConfig(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+    );
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Put('grading-config')
+  updateGradingConfig(
+    @Req() req: { schoolId: string },
+    @Body() dto: UpdateGradingConfigDto,
+  ) {
+    return this.homeworkService.updateGradingConfig(req.schoolId, dto);
+  }
 
   @Roles(
     SchoolRole.SCHOOL_ADMIN,
@@ -171,6 +183,20 @@ export class HomeworkController {
       user.userId,
       req.schoolRoles,
       dto,
+    );
+  }
+
+  @Get('grades/student/:studentProfileId/summary')
+  getStudentGradesSummary(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+    @Param('studentProfileId') studentProfileId: string,
+  ) {
+    return this.homeworkService.getStudentGradesSummary(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      studentProfileId,
     );
   }
 

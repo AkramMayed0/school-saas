@@ -21,6 +21,10 @@ import {
 } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import {
+  DEFAULT_GRADING_CONFIG,
+  SchoolGradingConfig,
+} from '@school-saas/shared';
+import {
   appFetch,
   LinkedChild,
   Membership,
@@ -122,6 +126,9 @@ function AppContent() {
 
   const [homeworks, setHomeworks] = useState<AppHomeworkItem[]>([]);
   const [grades, setGrades] = useState<AppGradeItem[]>([]);
+  const [gradingConfig, setGradingConfig] = useState<SchoolGradingConfig>(
+    DEFAULT_GRADING_CONFIG,
+  );
   const [timetable, setTimetable] = useState<AppTimetableSlot[]>([]);
   const [inSubScreen, setInSubScreen] = useState(false);
 
@@ -250,6 +257,14 @@ function AppContent() {
           .then(setGrades)
           .catch(() => {});
       }
+      appFetch<{ config: SchoolGradingConfig }>('/homework/grading-config', {
+        token,
+        schoolId: sid,
+      })
+        .then((res) => {
+          if (res?.config) setGradingConfig(res.config);
+        })
+        .catch(() => {});
     }
 
     if (targetClassroomId) {
@@ -533,6 +548,7 @@ function AppContent() {
               isStudent={isStudent}
               homeworks={homeworks}
               grades={grades}
+              gradingConfig={gradingConfig}
               timetable={timetable}
               onRefresh={refreshData}
             />

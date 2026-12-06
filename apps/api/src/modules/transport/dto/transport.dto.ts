@@ -1,4 +1,4 @@
-import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsObject, IsOptional, IsString } from 'class-validator';
 import { BusEventType } from '@prisma/client';
 
 export class CreateBusDto {
@@ -17,6 +17,10 @@ export class CreateBusDto {
   @IsString()
   @IsOptional()
   supervisorUserId?: string;
+
+  @IsObject()
+  @IsOptional()
+  customFields?: Record<string, unknown>;
 }
 
 export class AssignStudentToBusDto {
@@ -54,4 +58,8 @@ export class UpdateBusDto {
   @IsString()
   @IsOptional()
   supervisorUserId?: string | null;
+
+  @IsObject()
+  @IsOptional()
+  customFields?: Record<string, unknown> | null;
 }

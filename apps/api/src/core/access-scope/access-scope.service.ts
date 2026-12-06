@@ -298,4 +298,78 @@ export class AccessScopeService {
 
     throw new ForbiddenException('You do not have access to this student record');
   }
+
+  /**
+   * Returns `null` if the user can grade/view all subjects in `classroomId`
+   * (Admin, VP, scoped Supervisor, or homeroom teacher), or the list of
+   * subject names the teacher is assigned to via TimetableSlot.
+   */
+  async getAllowedSubjectsForClassroom(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    classroomId: string,
+  ): Promise<string[] | null> {
+    if (this.isAdminOrVP(roles) || roles.includes(SchoolRole.SUPERVISOR)) {
+      return null;
+    }
+
+    const classroom = await this.prisma.classroom.findFirst({
+      where: { id: classroomId, schoolId },
+      select: { homeroomTeacherId: true },
+    });
+    if (classroom?.homeroomTeacherId === userId) {
+      return null;
+    }
+
+    if (!roles.includes(SchoolRole.TEACHER)) {
+      return [];
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { fullName: true },
+    });
+
+    const slots = await this.prisma.timetableSlot.findMany({
+      where: {
+        schoolId,
+        classroomId,
+        OR: [
+          { teacherUserId: userId },
+          ...(user?.fullName ? [{ teacherName: user.fullName }] : []),
+        ],
+      },
+      include: { subject: { select: { name: true } } },
+    });
+
+    return Array.from(new Set(slots.map((s) => s.subject.name)));
+  }
+
+  async assertCanGradeSubject(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    classroomId: string | null | undefined,
+    subjectName: string,
+  ): Promise<void> {
+    if (this.isAdminOrVP(roles)) {
+      return;
+    }
+    if (!classroomId) {
+      throw new ForbiddenException('Student is not assigned to a classroom');
+    }
+    await this.assertCanAccessClassroom(schoolId, userId, roles, classroomId);
+    const allowed = await this.getAllowedSubjectsForClassroom(
+      schoolId,
+      userId,
+      roles,
+      classroomId,
+    );
+    if (allowed !== null && !allowed.includes(subjectName.trim())) {
+      throw new ForbiddenException(
+        'You can only manage grades for subjects you teach in this classroom',
+      );
+    }
+  }
 }

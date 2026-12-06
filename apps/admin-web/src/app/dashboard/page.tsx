@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowUpLeft,
+  Award,
   BookOpen,
   Bus,
   Calendar,
@@ -104,6 +105,7 @@ import {
   SchoolFieldOverride,
 } from '@/components/features/settings/DynamicFieldsForm';
 import { CustomFieldsSettingsPanel } from '@/components/features/settings/CustomFieldsSettingsPanel';
+import { GradesCertificatesPanel } from '@/components/features/modules/GradesCertificatesPanel';
 
 type Tab =
   | 'overview'
@@ -116,6 +118,7 @@ type Tab =
   | 'communication'
   | 'attendance'
   | 'homework'
+  | 'grades'
   | 'transport'
   | 'finance'
   | 'settings';
@@ -568,7 +571,10 @@ export default function SchoolDashboardPage() {
                 ? [{ id: 'attendance', label: isAr ? 'الحضور والسلوك' : 'Attendance', icon: CalendarCheck }]
                 : []),
               ...(activeModules.includes('HOMEWORK')
-                ? [{ id: 'homework', label: isAr ? 'الواجبات والدرجات' : 'Homework', icon: FileText }]
+                ? [
+                    { id: 'homework', label: isAr ? 'الواجبات والدرجات' : 'Homework', icon: FileText },
+                    { id: 'grades', label: isAr ? 'الدرجات والشهادات' : 'Grades & Certificates', icon: Award },
+                  ]
                 : []),
               ...(canManageSchool && activeModules.includes('TRANSPORT')
                 ? [{ id: 'transport', label: isAr ? 'النقل المدرسي' : 'Transport', icon: Bus }]
@@ -1179,6 +1185,17 @@ export default function SchoolDashboardPage() {
                 schoolId={schoolId}
                 classrooms={overview.classrooms}
                 students={activeStudents}
+                canCustomizeGrading={canManageSchool}
+                locale={locale}
+              />
+            )}
+            {tab === 'grades' && overview && (
+              <GradesCertificatesPanel
+                schoolId={schoolId}
+                schoolName={activeMembership?.schoolName}
+                classrooms={overview.classrooms}
+                students={activeStudents}
+                canCustomizeGrading={canManageSchool}
                 locale={locale}
               />
             )}
@@ -1186,6 +1203,7 @@ export default function SchoolDashboardPage() {
               <TransportPanel
                 schoolId={schoolId}
                 students={activeStudents}
+                staff={staff}
                 locale={locale}
               />
             )}

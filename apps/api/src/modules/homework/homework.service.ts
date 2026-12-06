@@ -4,7 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { SchoolRole } from '@prisma/client';
+import { Prisma, SchoolRole } from '@prisma/client';
+import {
+  computeSubjectCumulativeSummary,
+  normalizeGradingConfig,
+} from '@school-saas/shared';
 import { AccessScopeService } from '../../core/access-scope/access-scope.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -13,6 +17,7 @@ import {
   GradeSubmissionDto,
   SubmitHomeworkDto,
   UpdateExamGradeDto,
+  UpdateGradingConfigDto,
   UpdateHomeworkDto,
 } from './dto/homework.dto';
 
@@ -22,6 +27,68 @@ export class HomeworkService {
     private readonly prisma: PrismaService,
     private readonly accessScope: AccessScopeService,
   ) {}
+
+  async getGradingConfig(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+  ) {
+    const [school, subjects, scopedClassroomIds] = await Promise.all([
+      this.prisma.school.findUnique({
+        where: { id: schoolId },
+        select: { gradingConfig: true },
+      }),
+      this.prisma.subject.findMany({
+        where: { schoolId },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.accessScope.getScopedClassroomIds(schoolId, userId, roles),
+    ]);
+
+    const config = normalizeGradingConfig(school?.gradingConfig);
+
+    const isStaff = this.accessScope.isStaff(roles);
+    const teacherSubjectsByClassroom: Record<string, string[] | null> = {};
+
+    if (isStaff) {
+      const targetClassrooms =
+        scopedClassroomIds === null
+          ? await this.prisma.classroom.findMany({
+              where: { schoolId },
+              select: { id: true },
+            })
+          : scopedClassroomIds.map((id) => ({ id }));
+
+      await Promise.all(
+        targetClassrooms.map(async (c) => {
+          teacherSubjectsByClassroom[c.id] =
+            await this.accessScope.getAllowedSubjectsForClassroom(
+              schoolId,
+              userId,
+              roles,
+              c.id,
+            );
+        }),
+      );
+    }
+
+    return {
+      config,
+      subjects: subjects.map((s) => s.name),
+      scopedClassroomIds,
+      teacherSubjectsByClassroom,
+    };
+  }
+
+  async updateGradingConfig(schoolId: string, dto: UpdateGradingConfigDto) {
+    const normalized = normalizeGradingConfig(dto);
+    await this.prisma.school.update({
+      where: { id: schoolId },
+      data: { gradingConfig: normalized as unknown as Prisma.InputJsonValue },
+    });
+    return { config: normalized };
+  }
 
   async createHomework(
     schoolId: string,
@@ -239,12 +306,24 @@ export class HomeworkService {
     roles: SchoolRole[],
     dto: CreateExamGradeDto,
   ) {
-    await this.accessScope.assertCanAccessStudent(
+    const student = await this.prisma.studentProfile.findFirst({
+      where: { id: dto.studentProfileId, schoolId },
+      select: { id: true, classroomId: true },
+    });
+    if (!student) {
+      throw new NotFoundException('Student not found in this school');
+    }
+    await this.accessScope.assertCanGradeSubject(
       schoolId,
       recordedById,
       roles,
-      dto.studentProfileId,
+      student.classroomId,
+      dto.subjectName,
     );
+
+    if (dto.maxScore <= 0 || dto.score < 0 || dto.score > dto.maxScore) {
+      throw new BadRequestException('Score must be between 0 and maxScore');
+    }
 
     const subjectName = dto.subjectName.trim();
     const term = dto.term.trim();
@@ -300,6 +379,55 @@ export class HomeworkService {
     });
   }
 
+  async getStudentGradesSummary(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    studentProfileId: string,
+  ) {
+    await this.accessScope.assertCanAccessStudent(
+      schoolId,
+      userId,
+      roles,
+      studentProfileId,
+    );
+    const [school, grades] = await Promise.all([
+      this.prisma.school.findUnique({
+        where: { id: schoolId },
+        select: { gradingConfig: true },
+      }),
+      this.prisma.examGrade.findMany({
+        where: { schoolId, studentProfileId },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+
+    const config = normalizeGradingConfig(school?.gradingConfig);
+    const bySubject = new Map<string, typeof grades>();
+    for (const g of grades) {
+      const list = bySubject.get(g.subjectName) ?? [];
+      list.push(g);
+      bySubject.set(g.subjectName, list);
+    }
+
+    const subjects = Array.from(bySubject.entries()).map(
+      ([subjectName, subjectGrades]) => ({
+        subjectName,
+        grades: subjectGrades,
+        summary: computeSubjectCumulativeSummary(
+          subjectGrades.map((g) => ({
+            term: g.term,
+            score: Number(g.score),
+            maxScore: Number(g.maxScore),
+          })),
+          config,
+        ),
+      }),
+    );
+
+    return { config, subjects };
+  }
+
   async getClassroomGrades(
     schoolId: string,
     userId: string,
@@ -312,10 +440,20 @@ export class HomeworkService {
       roles,
       classroomId,
     );
+    const allowedSubjects =
+      await this.accessScope.getAllowedSubjectsForClassroom(
+        schoolId,
+        userId,
+        roles,
+        classroomId,
+      );
     const rows = await this.prisma.examGrade.findMany({
       where: {
         schoolId,
         studentProfile: { classroomId },
+        ...(allowedSubjects !== null
+          ? { subjectName: { in: allowedSubjects } }
+          : {}),
       },
       include: {
         studentProfile: {
@@ -354,16 +492,24 @@ export class HomeworkService {
   ) {
     const grade = await this.prisma.examGrade.findFirst({
       where: { id: gradeId, schoolId },
+      include: { studentProfile: { select: { classroomId: true } } },
     });
     if (!grade) {
       throw new NotFoundException('Exam grade not found');
     }
-    await this.accessScope.assertCanAccessStudent(
+    await this.accessScope.assertCanGradeSubject(
       schoolId,
       userId,
       roles,
-      grade.studentProfileId,
+      grade.studentProfile.classroomId,
+      dto.subjectName ?? grade.subjectName,
     );
+
+    const nextScore = dto.score ?? Number(grade.score);
+    const nextMax = dto.maxScore ?? Number(grade.maxScore);
+    if (nextMax <= 0 || nextScore < 0 || nextScore > nextMax) {
+      throw new BadRequestException('Score must be between 0 and maxScore');
+    }
     return this.prisma.examGrade.update({
       where: { id: gradeId },
       data: {
@@ -385,15 +531,17 @@ export class HomeworkService {
   ) {
     const grade = await this.prisma.examGrade.findFirst({
       where: { id: gradeId, schoolId },
+      include: { studentProfile: { select: { classroomId: true } } },
     });
     if (!grade) {
       throw new NotFoundException('Exam grade not found');
     }
-    await this.accessScope.assertCanAccessStudent(
+    await this.accessScope.assertCanGradeSubject(
       schoolId,
       userId,
       roles,
-      grade.studentProfileId,
+      grade.studentProfile.classroomId,
+      grade.subjectName,
     );
     await this.prisma.examGrade.delete({ where: { id: gradeId } });
     return { ok: true };

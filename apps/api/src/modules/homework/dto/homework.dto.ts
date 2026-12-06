@@ -1,4 +1,6 @@
 import {
+  IsArray,
+  IsBoolean,
   IsDateString,
   IsNotEmpty,
   IsNumber,
@@ -89,4 +91,30 @@ export class UpdateExamGradeDto {
   @IsNumber()
   @IsOptional()
   maxScore?: number;
+}
+
+export class UpdateGradingConfigDto {
+  @IsNumber()
+  @IsOptional()
+  passingScore?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  carryPreviousMonthsToMidterm?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  carryPreviousMonthsToFinal?: boolean;
+
+  @IsArray()
+  @IsOptional()
+  periods?: Record<string, unknown>[];
+
+  @IsArray()
+  @IsOptional()
+  monthlyComponents?: Record<string, unknown>[];
+
+  @IsArray()
+  @IsOptional()
+  scale?: Record<string, unknown>[];
 }
