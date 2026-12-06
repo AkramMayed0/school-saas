@@ -63,6 +63,7 @@ import {
   AcademicStructurePanel,
 } from '@/components/features/academic/AcademicStructurePanel';
 import {
+  DashboardLayoutConfig,
   OverviewPanel,
 } from '@/components/features/overview/OverviewPanel';
 import {
@@ -119,6 +120,43 @@ type Tab =
   | 'finance'
   | 'settings';
 
+interface OverviewInsights {
+  attendanceToday: {
+    date: string;
+    totalRecorded: number;
+    present: number;
+    absent: number;
+    late: number;
+    excused: number;
+    attendanceRate: number;
+  } | null;
+  homeworkSummary: {
+    activeHomeworks: number;
+    totalSubmissions: number;
+    pendingGrading: number;
+  } | null;
+  transportToday: {
+    busCount: number;
+    assignedCount: number;
+    boardedToday: number;
+    droppedOffToday: number;
+  } | null;
+  financeSummary: {
+    billed: number;
+    paid: number;
+    remaining: number;
+    overdueCount: number;
+    overdueAmount: number;
+    collectionRate: number;
+  } | null;
+  completeness: {
+    totalStudents: number;
+    missingRequiredStudentsCount: number;
+    completionRate: number;
+    requiredFieldsCount: number;
+  } | null;
+}
+
 interface OverviewData {
   school: { id: string; name: string; code: string };
   stats: { staffCount: number; studentCount: number; classroomCount: number };
@@ -134,6 +172,8 @@ interface OverviewData {
     academicYear: { name: string };
     _count: { students: number };
   }[];
+  insights?: OverviewInsights | null;
+  dashboardLayout?: DashboardLayoutConfig | null;
 }
 
 interface StudentItem {
@@ -629,16 +669,27 @@ export default function SchoolDashboardPage() {
                 schoolId={schoolId}
                 schoolName={overview.school.name}
                 schoolCode={overview.school.code}
+                userName={session?.user.fullName || ''}
                 academicYears={overview.academicYears}
+                grades={overview.grades}
                 classrooms={overview.classrooms}
                 students={students}
                 staff={staff}
                 parents={parents}
                 activeModules={activeModules}
+                insights={overview.insights}
+                initialLayout={overview.dashboardLayout}
+                onLayoutChange={(nextLayout) =>
+                  setOverview((prev) => (prev ? { ...prev, dashboardLayout: nextLayout } : prev))
+                }
                 canManageSchool={canManageSchool}
                 locale={locale}
                 onNavigate={(nextTab) => setTab(nextTab as Tab)}
                 onAddStudent={() => setShowAddStudent(true)}
+                onOpenCompleteness={() => {
+                  setShowCompleteness(true);
+                  setTab('students');
+                }}
                 onSelectStudent={(studentId) => {
                   const found = students.find((s) => s.id === studentId);
                   if (found) {

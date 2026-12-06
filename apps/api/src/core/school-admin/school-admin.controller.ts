@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -32,6 +33,7 @@ import {
   CreateTimetableSlotDto,
   ResetStudentPasswordDto,
   RolloverAcademicYearDto,
+  SaveDashboardLayoutDto,
   SwapTimetableSlotsDto,
   UpdateClassroomDto,
   UpdateClassroomPeriodsDto,
@@ -55,10 +57,61 @@ export class SchoolAdminController {
   )
   @Get('overview')
   getOverview(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+  ) {
+    return this.schoolAdminService.getOverview(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+    );
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Get('dashboard-layout')
+  getDashboardLayout(
     @Req() req: { schoolId: string },
     @CurrentUser() user: AuthUserPayload,
   ) {
-    return this.schoolAdminService.getOverview(req.schoolId, user.userId);
+    return this.schoolAdminService.getDashboardLayout(req.schoolId, user.userId);
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Put('dashboard-layout')
+  saveDashboardLayout(
+    @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
+    @Body() dto: SaveDashboardLayoutDto,
+  ) {
+    return this.schoolAdminService.saveDashboardLayout(
+      req.schoolId,
+      user.userId,
+      dto,
+    );
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Delete('dashboard-layout')
+  resetDashboardLayout(
+    @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
+  ) {
+    return this.schoolAdminService.resetDashboardLayout(req.schoolId, user.userId);
   }
 
   @Roles(

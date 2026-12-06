@@ -5,7 +5,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { CustomFieldEntity, Prisma, SchoolRole, StudentStatus } from '@prisma/client';
+import {
+  AttendanceStatus,
+  BusEventType,
+  CustomFieldEntity,
+  InvoiceStatus,
+  ModuleKey,
+  Prisma,
+  SchoolRole,
+  StudentStatus,
+} from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import { getJwtSecret } from '../config/security-config';
@@ -29,6 +38,7 @@ import {
   CreateTimetableSlotDto,
   ResetStudentPasswordDto,
   RolloverAcademicYearDto,
+  SaveDashboardLayoutDto,
   SwapTimetableSlotsDto,
   UpdateClassroomDto,
   UpdateClassroomPeriodsDto,
@@ -107,7 +117,11 @@ export class SchoolAdminService {
     return Array.from(ids);
   }
 
-  async getOverview(schoolId: string, userId?: string) {
+  async getOverview(
+    schoolId: string,
+    userId?: string,
+    schoolRoles: SchoolRole[] = [SchoolRole.SCHOOL_ADMIN],
+  ) {
     const scopedRoomIds = await this.getScopedClassroomIds(schoolId, userId);
 
     const [school, academicYears, grades, classrooms, staffCount, studentCount] =
@@ -151,13 +165,292 @@ export class SchoolAdminService {
         }),
       ]);
 
+    const now = new Date();
+    const activeModuleSet = new Set(
+      (school?.modules ?? [])
+        .filter((m) => m.isActive && (!m.expiresAt || m.expiresAt > now))
+        .map((m) => m.moduleKey),
+    );
+    const isAdminOrVp =
+      schoolRoles.includes(SchoolRole.SCHOOL_ADMIN) ||
+      schoolRoles.includes(SchoolRole.VICE_PRINCIPAL);
+    const isSupervisorOrAdmin =
+      isAdminOrVp || schoolRoles.includes(SchoolRole.SUPERVISOR);
+
+    const todayStr = now.toISOString().slice(0, 10);
+    const todayDate = new Date(todayStr);
+    const todayStart = new Date(now);
+    todayStart.setHours(0, 0, 0, 0);
+
+    const [
+      attendanceGrouped,
+      homeworkCounts,
+      transportCounts,
+      financeData,
+      completenessReport,
+      callerMembership,
+    ] = await Promise.all([
+      activeModuleSet.has(ModuleKey.ATTENDANCE)
+        ? this.prisma.attendanceRecord.groupBy({
+            by: ['status'],
+            where: {
+              schoolId,
+              date: todayDate,
+              ...(scopedRoomIds !== null ? { classroomId: { in: scopedRoomIds } } : {}),
+            },
+            _count: { _all: true },
+          })
+        : Promise.resolve(null),
+      activeModuleSet.has(ModuleKey.HOMEWORK)
+        ? Promise.all([
+            this.prisma.homework.count({
+              where: {
+                schoolId,
+                ...(scopedRoomIds !== null ? { classroomId: { in: scopedRoomIds } } : {}),
+                OR: [{ dueDate: null }, { dueDate: { gte: todayStart } }],
+              },
+            }),
+            this.prisma.homeworkSubmission.count({
+              where: {
+                homework: {
+                  schoolId,
+                  ...(scopedRoomIds !== null ? { classroomId: { in: scopedRoomIds } } : {}),
+                },
+              },
+            }),
+            this.prisma.homeworkSubmission.count({
+              where: {
+                grade: null,
+                homework: {
+                  schoolId,
+                  ...(scopedRoomIds !== null ? { classroomId: { in: scopedRoomIds } } : {}),
+                },
+              },
+            }),
+          ])
+        : Promise.resolve(null),
+      activeModuleSet.has(ModuleKey.TRANSPORT) && isSupervisorOrAdmin
+        ? Promise.all([
+            this.prisma.bus.count({ where: { schoolId } }),
+            this.prisma.busAssignment.count({ where: { bus: { schoolId } } }),
+            this.prisma.busTripEvent.groupBy({
+              by: ['eventType'],
+              where: { bus: { schoolId }, timestamp: { gte: todayStart } },
+              _count: { _all: true },
+            }),
+          ])
+        : Promise.resolve(null),
+      activeModuleSet.has(ModuleKey.FINANCE) && isAdminOrVp
+        ? this.prisma.feeInvoice.findMany({
+            where: { schoolId },
+            select: {
+              amount: true,
+              status: true,
+              dueDate: true,
+              payments: { select: { amount: true } },
+            },
+          })
+        : Promise.resolve(null),
+      isAdminOrVp
+        ? this.customFieldsService
+            .getStudentCompletenessReport(schoolId, schoolRoles, scopedRoomIds)
+            .catch(() => null)
+        : Promise.resolve(null),
+      userId
+        ? this.prisma.schoolMembership.findUnique({
+            where: { userId_schoolId: { userId, schoolId } },
+            select: { dashboardLayout: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    let attendanceToday: {
+      date: string;
+      totalRecorded: number;
+      present: number;
+      absent: number;
+      late: number;
+      excused: number;
+      attendanceRate: number;
+    } | null = null;
+    if (attendanceGrouped) {
+      const counts = new Map(
+        attendanceGrouped.map((g) => [g.status, g._count._all]),
+      );
+      const present = counts.get(AttendanceStatus.PRESENT) ?? 0;
+      const absent = counts.get(AttendanceStatus.ABSENT) ?? 0;
+      const late = counts.get(AttendanceStatus.LATE) ?? 0;
+      const excused = counts.get(AttendanceStatus.EXCUSED) ?? 0;
+      const totalRecorded = present + absent + late + excused;
+      const attendanceRate =
+        totalRecorded > 0
+          ? Math.round(((present + late) / totalRecorded) * 100)
+          : 0;
+      attendanceToday = {
+        date: todayStr,
+        totalRecorded,
+        present,
+        absent,
+        late,
+        excused,
+        attendanceRate,
+      };
+    }
+
+    const homeworkSummary = homeworkCounts
+      ? {
+          activeHomeworks: homeworkCounts[0],
+          totalSubmissions: homeworkCounts[1],
+          pendingGrading: homeworkCounts[2],
+        }
+      : null;
+
+    let transportToday: {
+      busCount: number;
+      assignedCount: number;
+      boardedToday: number;
+      droppedOffToday: number;
+    } | null = null;
+    if (transportCounts) {
+      const eventMap = new Map(
+        transportCounts[2].map((e) => [e.eventType, e._count._all]),
+      );
+      transportToday = {
+        busCount: transportCounts[0],
+        assignedCount: transportCounts[1],
+        boardedToday: eventMap.get(BusEventType.BOARDED) ?? 0,
+        droppedOffToday: eventMap.get(BusEventType.DROPPED_OFF) ?? 0,
+      };
+    }
+
+    let financeSummary: {
+      billed: number;
+      paid: number;
+      remaining: number;
+      overdueCount: number;
+      overdueAmount: number;
+      collectionRate: number;
+    } | null = null;
+    if (financeData) {
+      let billed = 0;
+      let paid = 0;
+      let overdueCount = 0;
+      let overdueAmount = 0;
+      for (const inv of financeData) {
+        const invAmount = Number(inv.amount);
+        const invPaid = inv.payments.reduce((s, p) => s + Number(p.amount), 0);
+        billed += invAmount;
+        paid += invPaid;
+        const isOverdue =
+          inv.status === InvoiceStatus.OVERDUE ||
+          (inv.status !== InvoiceStatus.PAID && inv.dueDate < todayStart);
+        if (isOverdue && invAmount > invPaid) {
+          overdueCount += 1;
+          overdueAmount += invAmount - invPaid;
+        }
+      }
+      const remaining = Math.max(0, billed - paid);
+      const collectionRate =
+        billed > 0 ? Math.min(100, Math.round((paid / billed) * 100)) : 0;
+      financeSummary = {
+        billed,
+        paid,
+        remaining,
+        overdueCount,
+        overdueAmount,
+        collectionRate,
+      };
+    }
+
+    let completeness: {
+      totalStudents: number;
+      missingRequiredStudentsCount: number;
+      completionRate: number;
+      requiredFieldsCount: number;
+    } | null = null;
+    if (completenessReport) {
+      const reqFields = completenessReport.fields.filter((f) => f.isRequired);
+      const avgCompletion =
+        reqFields.length > 0
+          ? Math.round(
+              reqFields.reduce((s, f) => s + f.completionPercent, 0) /
+                reqFields.length,
+            )
+          : completenessReport.fields.length > 0
+            ? Math.round(
+                completenessReport.fields.reduce(
+                  (s, f) => s + f.completionPercent,
+                  0,
+                ) / completenessReport.fields.length,
+              )
+            : 100;
+      completeness = {
+        totalStudents: completenessReport.totalStudents,
+        missingRequiredStudentsCount:
+          completenessReport.missingRequiredStudentsCount,
+        completionRate: avgCompletion,
+        requiredFieldsCount: reqFields.length,
+      };
+    }
+
     return {
       school,
       stats: { staffCount, studentCount, classroomCount: classrooms.length },
       academicYears,
       grades,
       classrooms,
+      dashboardLayout: callerMembership?.dashboardLayout ?? null,
+      insights: {
+        attendanceToday,
+        homeworkSummary,
+        transportToday,
+        financeSummary,
+        completeness,
+      },
     };
+  }
+
+  async getDashboardLayout(schoolId: string, userId: string) {
+    const membership = await this.prisma.schoolMembership.findUnique({
+      where: { userId_schoolId: { userId, schoolId } },
+      select: { dashboardLayout: true },
+    });
+    return { layout: membership?.dashboardLayout ?? null };
+  }
+
+  async saveDashboardLayout(
+    schoolId: string,
+    userId: string,
+    dto: SaveDashboardLayoutDto,
+  ) {
+    const seen = new Set<string>();
+    const normalized = dto.widgets
+      .filter((w) => {
+        if (seen.has(w.id)) return false;
+        seen.add(w.id);
+        return true;
+      })
+      .map((w, idx) => ({
+        id: w.id,
+        zone: w.zone,
+        order: Number.isFinite(w.order) ? w.order : idx,
+        hidden: Boolean(w.hidden),
+      }));
+
+    const payload = { widgets: normalized };
+    await this.prisma.schoolMembership.update({
+      where: { userId_schoolId: { userId, schoolId } },
+      data: { dashboardLayout: payload as Prisma.InputJsonValue },
+    });
+    return { layout: payload };
+  }
+
+  async resetDashboardLayout(schoolId: string, userId: string) {
+    await this.prisma.schoolMembership.update({
+      where: { userId_schoolId: { userId, schoolId } },
+      data: { dashboardLayout: Prisma.JsonNull },
+    });
+    return { layout: null };
   }
 
   async getSmartAlerts(schoolId: string, userId: string) {

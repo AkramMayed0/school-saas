@@ -399,3 +399,48 @@ export class SwapTimetableSlotsDto {
   @IsNotEmpty()
   slotBId!: string;
 }
+
+export const DASHBOARD_WIDGET_IDS = [
+  'kpi_students',
+  'kpi_staff',
+  'kpi_classrooms',
+  'kpi_parents',
+  'kpi_cards',
+  'attendance_today',
+  'profile_completeness',
+  'homework_summary',
+  'transport_today',
+  'alerts',
+  'classroom_distribution',
+  'finance_snapshot',
+  'latest_students',
+  'active_modules',
+] as const;
+
+export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
+
+export class DashboardWidgetLayoutItemDto {
+  @IsString()
+  @IsIn(DASHBOARD_WIDGET_IDS)
+  id!: DashboardWidgetId;
+
+  @IsString()
+  @IsIn(['top', 'pulse', 'main', 'side'])
+  zone!: 'top' | 'pulse' | 'main' | 'side';
+
+  @IsInt()
+  @Min(0)
+  @Max(50)
+  order!: number;
+
+  @IsBoolean()
+  hidden!: boolean;
+}
+
+export class SaveDashboardLayoutDto {
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => DashboardWidgetLayoutItemDto)
+  widgets!: DashboardWidgetLayoutItemDto[];
+}
