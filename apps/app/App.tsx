@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   BackHandler,
@@ -26,7 +26,7 @@ import {
   Membership,
   UserContextResponse,
 } from './src/api';
-import { COLORS, sharedStyles } from './src/theme';
+import { ThemeColors, ThemeProvider, useAppTheme } from './src/theme';
 import { AppIcon, AppIconName } from './src/components/AppIcon';
 import {
   ActionSheetConfig,
@@ -50,6 +50,8 @@ import { StudentSummaryScreen } from './src/screens/StudentSummaryScreen';
 type AppTab = 'groups' | 'academic' | 'chat' | 'notifications' | 'student_info';
 
 function AppContent() {
+  const { isDark, colors, sharedStyles, toggleTheme } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const isWideWeb = Platform.OS === 'web' && width > 500;
@@ -386,14 +388,27 @@ function AppContent() {
           style={{ flex: 1 }}
           behavior="padding"
         >
-        <StatusBar style="dark" />
+        <StatusBar style={isDark ? 'light' : 'dark'} />
 
         {/* Top Bar */}
         {!inSubScreen && (
         <View style={styles.header}>
           <View style={styles.headerTopRow}>
-            <View style={styles.rolePill}>
-              <Text style={styles.rolePillText}>{roleLabel}</Text>
+            <View style={styles.headerLeftActions}>
+              <View style={styles.rolePill}>
+                <Text style={styles.rolePillText}>{roleLabel}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.iconBtn}
+                onPress={toggleTheme}
+                accessibilityLabel="Toggle dark mode"
+              >
+                <AppIcon
+                  name={isDark ? 'sun' : 'moon'}
+                  color={isDark ? '#FBBF24' : colors.text}
+                  size={16}
+                />
+              </TouchableOpacity>
             </View>
             <View style={styles.headerRight}>
               <View style={styles.headerBrand}>
@@ -407,7 +422,7 @@ function AppContent() {
                 onPress={() => setDrawerOpen(true)}
                 accessibilityLabel="Open navigation drawer"
               >
-                <AppIcon name="menu" color={COLORS.text} size={18} />
+                <AppIcon name="menu" color={colors.text} size={18} />
               </TouchableOpacity>
             </View>
           </View>
@@ -453,7 +468,7 @@ function AppContent() {
             <TextInput
               style={[sharedStyles.input, { flex: 1, marginBottom: 0 }]}
               placeholder="كود ربط الابن (PAR-xxxx)"
-              placeholderTextColor={COLORS.muted}
+              placeholderTextColor={colors.muted}
               value={linkCodeInput}
               onChangeText={setLinkCodeInput}
             />
@@ -524,7 +539,12 @@ function AppContent() {
           )}
 
           {tab === 'notifications' && (
-            <NotificationsScreen notifications={notifications} />
+            <NotificationsScreen
+              token={token}
+              schoolId={activeMembership?.schoolId}
+              notifications={notifications}
+              onRefresh={refreshData}
+            />
           )}
 
           {tab === 'student_info' && (
@@ -552,7 +572,7 @@ function AppContent() {
               <View style={styles.tabIconWrap}>
                 <AppIcon
                   name={t.icon}
-                  color={active ? COLORS.primary : COLORS.muted}
+                  color={active ? colors.primary : colors.muted}
                   size={17}
                 />
                 {t.badge !== undefined && (
@@ -611,7 +631,7 @@ function AppContent() {
                 style={styles.drawerCloseBtn}
                 onPress={() => setDrawerOpen(false)}
               >
-                <AppIcon name="close" color={COLORS.muted} size={15} />
+                <AppIcon name="close" color={colors.muted} size={15} />
               </TouchableOpacity>
               <View style={styles.drawerBrand}>
                 <Text style={styles.schoolTitle}>
@@ -655,7 +675,7 @@ function AppContent() {
                       </Text>
                       <AppIcon
                         name={t.icon}
-                        color={active ? COLORS.primary : COLORS.muted}
+                        color={active ? colors.primary : colors.muted}
                         size={17}
                       />
                     </View>
@@ -665,6 +685,19 @@ function AppContent() {
             </ScrollView>
 
             <View style={styles.drawerFooter}>
+              <TouchableOpacity
+                style={styles.drawerThemeBtn}
+                onPress={toggleTheme}
+              >
+                <Text style={styles.drawerThemeText}>
+                  {isDark ? 'تفعيل الوضع الفاتح' : 'تفعيل الوضع الداكن'}
+                </Text>
+                <AppIcon
+                  name={isDark ? 'sun' : 'moon'}
+                  color={isDark ? '#FBBF24' : colors.text}
+                  size={16}
+                />
+              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.drawerLogoutBtn}
                 onPress={() => {
@@ -678,7 +711,7 @@ function AppContent() {
                 }}
               >
                 <Text style={styles.drawerLogoutText}>تسجيل الخروج</Text>
-                <AppIcon name="logout" color={COLORS.dangerText} size={16} />
+                <AppIcon name="logout" color={colors.dangerText} size={16} />
               </TouchableOpacity>
             </View>
           </Animated.View>
@@ -705,19 +738,22 @@ function AppContent() {
 export default function App() {
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <AppContent />
+      <ThemeProvider>
+        <AppContent />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(COLORS: ThemeColors, isDark: boolean) {
+  return StyleSheet.create({
   webBackdrop: {
     flex: 1,
     backgroundColor: COLORS.bg,
     ...(Platform.OS === 'web' ? ({ height: '100vh' } as object) : {}),
   },
   webBackdropWide: {
-    backgroundColor: '#E6E8E3',
+    backgroundColor: isDark ? '#080B09' : '#E6E8E3',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 16,
@@ -750,18 +786,33 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  headerLeftActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
-  menuBtn: {
+  iconBtn: {
     width: 34,
     height: 34,
-    borderRadius: 5,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: COLORS.bg,
+    backgroundColor: COLORS.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceAlt,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -777,9 +828,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.selected,
     borderWidth: 1,
     borderColor: COLORS.primary + '33',
-    borderRadius: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
   },
   rolePillText: {
     fontSize: 10,
@@ -815,11 +866,11 @@ const styles = StyleSheet.create({
   childPill: {
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     marginRight: 6,
-    backgroundColor: COLORS.bg,
+    backgroundColor: COLORS.surfaceAlt,
   },
   childPillActive: {
     backgroundColor: COLORS.selected,
@@ -837,9 +888,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderStyle: 'dashed',
     borderColor: COLORS.primary,
-    borderRadius: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
   addChildText: {
     fontSize: 12,
@@ -1013,15 +1064,33 @@ const styles = StyleSheet.create({
     padding: 12,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
+    gap: 8,
+  },
+  drawerThemeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  drawerThemeText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.text,
   },
   drawerLogoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 8,
-    paddingVertical: 8,
+    paddingVertical: 9,
     paddingHorizontal: 10,
-    borderRadius: 5,
+    borderRadius: 10,
     backgroundColor: COLORS.dangerBg,
   },
   drawerLogoutText: {
@@ -1030,3 +1099,4 @@ const styles = StyleSheet.create({
     color: COLORS.dangerText,
   },
 });
+}

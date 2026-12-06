@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Animated,
   Easing,
@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { BlurView, type BlurViewProps } from 'expo-blur';
-import { COLORS } from '../theme';
+import { ThemeColors, useAppTheme } from '../theme';
 
 const SafeBlurView = BlurView as unknown as React.ComponentType<BlurViewProps>;
 
@@ -62,6 +62,8 @@ export function MessageActionSheet({
   actions: SheetAction[];
   onClose: () => void;
 }) {
+  const { isDark, colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const anim = useRef(new Animated.Value(0)).current;
 
@@ -107,7 +109,7 @@ export function MessageActionSheet({
     <View style={styles.overlay}>
       <SafeBlurView
         intensity={95}
-        tint="light"
+        tint={isDark ? 'dark' : 'light'}
         experimentalBlurMethod="dimezisBlurView"
         style={StyleSheet.absoluteFill}
       />
@@ -220,7 +222,8 @@ export function MessageActionSheet({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(COLORS: ThemeColors, isDark: boolean) {
+  return StyleSheet.create({
   overlay: {
     position: 'absolute',
     top: 0,
@@ -235,7 +238,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(232, 238, 231, 0.58)',
+    backgroundColor: isDark ? 'rgba(0, 0, 0, 0.58)' : 'rgba(232, 238, 231, 0.58)',
   },
   backdrop: {
     flex: 1,
@@ -295,7 +298,7 @@ const styles = StyleSheet.create({
     borderRightColor: '#A7F3D0',
   },
   replyQuoteTheirs: {
-    backgroundColor: '#EAF4EC',
+    backgroundColor: COLORS.quoteBg,
     borderRightColor: COLORS.primary,
   },
   replyQuoteText: {
@@ -345,3 +348,4 @@ const styles = StyleSheet.create({
     color: COLORS.dangerText,
   },
 });
+}

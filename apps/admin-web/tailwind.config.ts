@@ -1,6 +1,7 @@
 import type { Config } from 'tailwindcss';
 
 const config: Config = {
+  darkMode: 'class',
   content: [
     './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
     './src/components/**/*.{js,ts,jsx,tsx,mdx}',
@@ -10,15 +11,15 @@ const config: Config = {
     extend: {
       colors: {
         academic: {
-          primary: '#204D3B',
-          'primary-hover': '#163B2D',
-          accent: '#B49A65',
-          bg: '#F7F7F3',
-          surface: '#FFFFFF',
-          text: '#222824',
-          muted: '#687169',
-          border: '#E0E3DD',
-          selected: '#E9F0EA',
+          primary: 'rgb(var(--color-primary-rgb) / <alpha-value>)',
+          'primary-hover': 'rgb(var(--color-primary-hover-rgb) / <alpha-value>)',
+          accent: 'rgb(var(--color-accent-rgb) / <alpha-value>)',
+          bg: 'rgb(var(--color-bg-rgb) / <alpha-value>)',
+          surface: 'rgb(var(--color-surface-rgb) / <alpha-value>)',
+          text: 'rgb(var(--color-text-rgb) / <alpha-value>)',
+          muted: 'rgb(var(--color-muted-rgb) / <alpha-value>)',
+          border: 'rgb(var(--color-border-rgb) / <alpha-value>)',
+          selected: 'rgb(var(--color-selected-rgb) / <alpha-value>)',
         },
       },
       fontFamily: {

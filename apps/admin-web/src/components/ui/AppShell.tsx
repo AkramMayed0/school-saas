@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Bell, Globe, LogOut, Menu, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bell, Globe, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
 import { Locale } from '@/lib/design-tokens';
+import { applyTheme, getSavedTheme, ThemeMode } from '@/lib/theme';
 
 export interface NavItem {
   id: string;
@@ -46,6 +47,19 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>('light');
+
+  useEffect(() => {
+    const saved = getSavedTheme();
+    setTheme(saved);
+    applyTheme(saved);
+  }, []);
+
+  function toggleTheme() {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    applyTheme(next);
+  }
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-academic-surface border-e border-academic-border">
@@ -138,6 +152,27 @@ export function AppShell({
               </button>
             )}
             <button
+              type="button"
+              onClick={toggleTheme}
+              className="inline-flex items-center justify-center p-1 rounded-[4px] border border-academic-border hover:bg-academic-bg text-academic-text transition-colors duration-150"
+              title={
+                theme === 'dark'
+                  ? locale === 'ar'
+                    ? 'الوضع الفاتح'
+                    : 'Light mode'
+                  : locale === 'ar'
+                    ? 'الوضع الداكن'
+                    : 'Dark mode'
+              }
+              aria-label="Toggle dark mode"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+              ) : (
+                <Moon className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+            <button
               onClick={onToggleLocale}
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-academic-border hover:bg-academic-bg text-[11px] font-mono text-academic-text transition-colors duration-150"
               title="Switch Language / Direction"
@@ -149,7 +184,7 @@ export function AppShell({
         </div>
         <button
           onClick={onLogout}
-          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[4px] text-[13px] text-academic-muted hover:text-red-700 hover:bg-red-50 transition-colors duration-150"
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[4px] text-[13px] text-academic-muted hover:text-red-700 hover:bg-red-50 dark:hover:text-red-300 dark:hover:bg-red-950/50 transition-colors duration-150"
         >
           <LogOut className="w-4 h-4" strokeWidth={1.75} />
           <span>{locale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}</span>
@@ -188,7 +223,18 @@ export function AppShell({
             <Menu className="w-4 h-4" strokeWidth={1.75} />
           </button>
           <span className="text-[13px] font-semibold">{brandTitle}</span>
-          <span className="w-7" />
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="p-1.5 rounded-[4px] border border-academic-border text-academic-text"
+            aria-label="Toggle dark mode"
+          >
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
+            ) : (
+              <Moon className="w-4 h-4" strokeWidth={1.75} />
+            )}
+          </button>
         </header>
 
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 md:px-6 py-5">

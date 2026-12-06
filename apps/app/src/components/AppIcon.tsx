@@ -14,7 +14,9 @@ export type AppIconName =
   | 'refresh'
   | 'send'
   | 'reply'
-  | 'pin';
+  | 'pin'
+  | 'sun'
+  | 'moon';
 
 export function AppIcon({
   name,
@@ -327,6 +329,45 @@ export function AppIcon({
             height: size * 0.32,
             backgroundColor: color,
             borderRadius: 1,
+          }}
+        />
+      </View>
+    );
+  }
+
+  if (name === 'sun') {
+    const core = size * 0.44;
+    return (
+      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+        <View
+          style={{
+            width: core,
+            height: core,
+            borderRadius: core / 2,
+            borderWidth: stroke,
+            borderColor: color,
+          }}
+        />
+        <View style={{ position: 'absolute', top: 1, width: stroke, height: size * 0.14, backgroundColor: color, borderRadius: 1 }} />
+        <View style={{ position: 'absolute', bottom: 1, width: stroke, height: size * 0.14, backgroundColor: color, borderRadius: 1 }} />
+        <View style={{ position: 'absolute', left: 1, width: size * 0.14, height: stroke, backgroundColor: color, borderRadius: 1 }} />
+        <View style={{ position: 'absolute', right: 1, width: size * 0.14, height: stroke, backgroundColor: color, borderRadius: 1 }} />
+      </View>
+    );
+  }
+
+  if (name === 'moon') {
+    return (
+      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+        <View
+          style={{
+            width: size * 0.66,
+            height: size * 0.66,
+            borderRadius: size * 0.33,
+            borderWidth: stroke,
+            borderColor: color,
+            borderRightColor: 'transparent',
+            transform: [{ rotate: '-35deg' }],
           }}
         />
       </View>

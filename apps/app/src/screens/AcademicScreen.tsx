@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { appFetch } from '../api';
-import { COLORS, sharedStyles } from '../theme';
+import { ThemeColors, useAppTheme } from '../theme';
 
 export interface HomeworkSubmissionItem {
   id: string;
@@ -71,6 +71,8 @@ export function AcademicScreen({
   timetable: AppTimetableSlot[];
   onRefresh: () => void;
 }) {
+  const { colors, sharedStyles } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [subTab, setSubTab] = useState<'homework' | 'grades' | 'timetable'>('homework');
   const [selectedDay, setSelectedDay] = useState<number>(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -198,7 +200,7 @@ export function AcademicScreen({
                       <TextInput
                         style={[sharedStyles.input, { marginBottom: 6 }]}
                         placeholder={mySub ? 'تعديل الإجابة...' : 'اكتب إجابتك هنا...'}
-                        placeholderTextColor={COLORS.muted}
+                        placeholderTextColor={colors.muted}
                         value={drafts[hw.id] ?? ''}
                         onChangeText={(txt) =>
                           setDrafts((prev) => ({ ...prev, [hw.id]: txt }))
@@ -309,21 +311,22 @@ export function AcademicScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(COLORS: ThemeColors) {
+  return StyleSheet.create({
   subTabRow: {
     flexDirection: 'row-reverse',
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 6,
+    borderRadius: 10,
     backgroundColor: COLORS.surface,
-    padding: 3,
+    padding: 4,
     marginBottom: 12,
     gap: 4,
   },
   subTabBtn: {
     flex: 1,
-    paddingVertical: 7,
-    borderRadius: 4,
+    paddingVertical: 8,
+    borderRadius: 8,
     alignItems: 'center',
   },
   subTabBtnActive: {
@@ -362,12 +365,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   statusDone: {
-    backgroundColor: '#ECFDF5',
-    color: '#065F46',
+    backgroundColor: COLORS.successBg,
+    color: COLORS.successText,
   },
   statusPending: {
-    backgroundColor: '#FEF3C7',
-    color: '#92400E',
+    backgroundColor: COLORS.warningBg,
+    color: COLORS.warningText,
   },
   dueText: {
     fontSize: 11,
@@ -497,3 +500,4 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
 });
+}

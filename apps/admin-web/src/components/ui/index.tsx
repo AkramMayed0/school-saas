@@ -25,7 +25,7 @@ export function Button({
     ghost:
       'bg-transparent text-academic-muted hover:text-academic-text hover:bg-academic-selected/60 border border-transparent',
     danger:
-      'bg-white text-red-700 border border-red-200 hover:bg-red-50',
+      'bg-white text-red-700 border border-red-200 hover:bg-red-50 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900/60 dark:hover:bg-red-950/70',
   };
 
   return (

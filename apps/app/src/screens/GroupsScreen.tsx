@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -15,7 +15,7 @@ import { AppIcon } from '../components/AppIcon';
 import { ActionSheetConfig, SheetAction } from '../components/MessageActionSheet';
 import { SwipeToReply } from '../components/SwipeToReply';
 import { createCommunicationSocket } from '../socket';
-import { COLORS, sharedStyles } from '../theme';
+import { ThemeColors, useAppTheme } from '../theme';
 
 function splitReplyMessage(
   text: string,
@@ -102,6 +102,8 @@ export function GroupsScreen({
   onSubScreenChange?: (active: boolean) => void;
   onOpenActionSheet?: (cfg: ActionSheetConfig | null) => void;
 }) {
+  const { isDark, colors, sharedStyles } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [selectedGroup, setSelectedGroup] = useState<GroupItem | null>(null);
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [newPostText, setNewPostText] = useState('');
@@ -436,7 +438,7 @@ export function GroupsScreen({
             }}
             accessibilityLabel="رجوع إلى القناة"
           >
-            <AppIcon name="back" size={20} color={COLORS.text} />
+            <AppIcon name="back" size={20} color={colors.text} />
           </TouchableOpacity>
           <View style={styles.headerAvatar}>
             <Text style={styles.headerAvatarText}>
@@ -486,7 +488,7 @@ export function GroupsScreen({
 
           {/* Compact Telegram-style comment bubbles */}
           {loadingComments ? (
-            <ActivityIndicator size="small" color={COLORS.primary} style={{ marginTop: 16 }} />
+            <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 16 }} />
           ) : (
             comments.map((c) => {
               const isMine = Boolean(
@@ -622,7 +624,7 @@ export function GroupsScreen({
                   }}
                   accessibilityLabel="إلغاء"
                 >
-                  <AppIcon name="close" size={12} color={COLORS.primary} />
+                  <AppIcon name="close" size={12} color={colors.primary} />
                 </TouchableOpacity>
                 <Text style={styles.contextText} numberOfLines={1}>
                   {editingComment
@@ -652,7 +654,7 @@ export function GroupsScreen({
               <TextInput
                 style={[sharedStyles.input, styles.composerInput]}
                 placeholder="اكتب تعليقاً..."
-                placeholderTextColor={COLORS.muted}
+                placeholderTextColor={colors.muted}
                 value={commentText}
                 onChangeText={setCommentText}
                 returnKeyType="send"
@@ -691,7 +693,7 @@ export function GroupsScreen({
             }}
             accessibilityLabel="رجوع إلى القنوات"
           >
-            <AppIcon name="back" size={20} color={COLORS.text} />
+            <AppIcon name="back" size={20} color={colors.text} />
           </TouchableOpacity>
           <View style={styles.headerAvatar}>
             <Text style={styles.headerAvatarText}>
@@ -718,7 +720,7 @@ export function GroupsScreen({
               }
             }}
           >
-            <AppIcon name="pin" size={14} color="#B45309" />
+            <AppIcon name="pin" size={14} color={colors.warningText} />
             <View style={styles.pinnedBannerBody}>
               <Text style={styles.pinnedBannerLabel}>
                 رسالة مثبتة
@@ -744,7 +746,7 @@ export function GroupsScreen({
           onContentSizeChange={() => postsScrollRef.current?.scrollToEnd({ animated: true })}
         >
           {loadingPosts ? (
-            <ActivityIndicator size="small" color={COLORS.primary} style={{ marginTop: 24 }} />
+            <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 24 }} />
           ) : posts.length === 0 ? (
             <Text style={sharedStyles.emptyText}>لا توجد منشورات بعد.</Text>
           ) : (
@@ -833,7 +835,7 @@ export function GroupsScreen({
                       {p.createdAt ? p.createdAt.slice(11, 16) : ''}
                     </Text>
                     {p.isPinned ? (
-                      <AppIcon name="pin" size={13} color="#B45309" />
+                      <AppIcon name="pin" size={13} color={colors.warningText} />
                     ) : null}
                   </View>
                   <Text style={styles.tgAuthor}>{p.author.fullName}</Text>
@@ -872,7 +874,7 @@ export function GroupsScreen({
                   }}
                   accessibilityLabel="إلغاء التعديل"
                 >
-                  <AppIcon name="close" size={12} color={COLORS.primary} />
+                  <AppIcon name="close" size={12} color={colors.primary} />
                 </TouchableOpacity>
                 <Text style={styles.contextText} numberOfLines={1}>
                   تعديل المنشور: {editingPost.content}
@@ -894,7 +896,7 @@ export function GroupsScreen({
               <TextInput
                 style={[sharedStyles.input, styles.composerInput]}
                 placeholder="اكتب منشوراً في القناة..."
-                placeholderTextColor={COLORS.muted}
+                placeholderTextColor={colors.muted}
                 value={newPostText}
                 onChangeText={setNewPostText}
                 returnKeyType="send"
@@ -974,7 +976,8 @@ export function GroupsScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(COLORS: ThemeColors, isDark: boolean) {
+  return StyleSheet.create({
   listCard: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
@@ -1140,8 +1143,8 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   tgBubblePinned: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#FDE68A',
+    backgroundColor: COLORS.warningBg,
+    borderColor: isDark ? '#78541A' : '#FDE68A',
     borderRightWidth: 3,
     borderRightColor: '#D97706',
   },
@@ -1154,9 +1157,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#FFFBEB',
+    backgroundColor: COLORS.warningBg,
     borderBottomWidth: 1,
-    borderBottomColor: '#FDE68A',
+    borderBottomColor: isDark ? '#78541A' : '#FDE68A',
     borderRightWidth: 3,
     borderRightColor: '#D97706',
     paddingHorizontal: 12,
@@ -1169,7 +1172,7 @@ const styles = StyleSheet.create({
   pinnedBannerLabel: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#B45309',
+    color: COLORS.warningText,
   },
   pinnedBannerText: {
     fontSize: 12.5,
@@ -1287,7 +1290,7 @@ const styles = StyleSheet.create({
     borderRightColor: '#A7F3D0',
   },
   replyQuoteTheirs: {
-    backgroundColor: '#EAF4EC',
+    backgroundColor: COLORS.quoteBg,
     borderRightColor: COLORS.primary,
   },
   replyQuoteText: {
@@ -1336,7 +1339,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#D6E2D9',
+    backgroundColor: isDark ? '#253B30' : '#D6E2D9',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1362,7 +1365,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sendCircleBtnDisabled: {
-    backgroundColor: '#C7CEC6',
+    backgroundColor: isDark ? '#334039' : '#C7CEC6',
   },
   readOnlyBar: {
     paddingVertical: 8,
@@ -1375,3 +1378,4 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
   },
 });
+}

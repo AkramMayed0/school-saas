@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -15,7 +15,7 @@ import { AppIcon } from '../components/AppIcon';
 import { ActionSheetConfig } from '../components/MessageActionSheet';
 import { SwipeToReply } from '../components/SwipeToReply';
 import { createCommunicationSocket } from '../socket';
-import { COLORS, sharedStyles } from '../theme';
+import { ThemeColors, useAppTheme } from '../theme';
 
 function splitReplyMessage(
   text: string,
@@ -87,6 +87,8 @@ export function ChatScreen({
   onSubScreenChange?: (active: boolean) => void;
   onOpenActionSheet?: (cfg: ActionSheetConfig | null) => void;
 }) {
+  const { isDark, colors, sharedStyles } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [activeConv, setActiveConv] = useState<ConversationItem | null>(null);
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [draft, setDraft] = useState('');
@@ -318,7 +320,7 @@ export function ChatScreen({
             }}
             accessibilityLabel="رجوع إلى المحادثات"
           >
-            <AppIcon name="back" size={20} color={COLORS.text} />
+            <AppIcon name="back" size={20} color={colors.text} />
           </TouchableOpacity>
           <View style={styles.headerAvatar}>
             <Text style={styles.headerAvatarText}>
@@ -336,7 +338,7 @@ export function ChatScreen({
             onPress={() => loadMessages(activeConv.id)}
             accessibilityLabel="تحديث الرسائل"
           >
-            <AppIcon name="refresh" size={18} color={COLORS.muted} />
+            <AppIcon name="refresh" size={18} color={colors.muted} />
           </TouchableOpacity>
         </View>
 
@@ -352,7 +354,7 @@ export function ChatScreen({
           onContentSizeChange={() => messagesScrollRef.current?.scrollToEnd({ animated: true })}
         >
           {loadingMessages ? (
-            <ActivityIndicator size="small" color={COLORS.primary} style={{ marginTop: 24 }} />
+            <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 24 }} />
           ) : messages.length === 0 ? (
             <Text style={sharedStyles.emptyText}>ابدأ المحادثة بكتابة أول رسالة.</Text>
           ) : (
@@ -461,7 +463,7 @@ export function ChatScreen({
               }}
               accessibilityLabel="إلغاء"
             >
-              <AppIcon name="close" size={12} color={COLORS.primary} />
+              <AppIcon name="close" size={12} color={colors.primary} />
             </TouchableOpacity>
             <Text style={styles.contextText} numberOfLines={1}>
               {editingMsg
@@ -490,7 +492,7 @@ export function ChatScreen({
           <TextInput
             style={[sharedStyles.input, styles.composerInput]}
             placeholder={editingMsg ? 'عدّل رسالتك...' : 'اكتب رسالتك...'}
-            placeholderTextColor={COLORS.muted}
+            placeholderTextColor={colors.muted}
             value={draft}
             onChangeText={setDraft}
             returnKeyType="send"
@@ -581,7 +583,8 @@ export function ChatScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(COLORS: ThemeColors, isDark: boolean) {
+  return StyleSheet.create({
   listCard: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
@@ -722,13 +725,13 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   noticeBox: {
-    backgroundColor: '#F7F3EA',
+    backgroundColor: COLORS.warningBg,
     borderWidth: 1,
     borderColor: COLORS.accent,
-    color: '#846E3E',
+    color: COLORS.warningText,
     fontSize: 12,
     padding: 8,
-    borderRadius: 4,
+    borderRadius: 8,
     textAlign: 'right',
     marginBottom: 8,
   },
@@ -775,7 +778,7 @@ const styles = StyleSheet.create({
     borderRightColor: '#A7F3D0',
   },
   replyQuoteTheirs: {
-    backgroundColor: '#EAF4EC',
+    backgroundColor: COLORS.quoteBg,
     borderRightColor: COLORS.primary,
   },
   replyQuoteText: {
@@ -826,7 +829,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#D6E2D9',
+    backgroundColor: isDark ? '#253B30' : '#D6E2D9',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -847,6 +850,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sendCircleBtnDisabled: {
-    backgroundColor: '#C7CEC6',
+    backgroundColor: isDark ? '#334039' : '#C7CEC6',
   },
 });
+}

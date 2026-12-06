@@ -2,18 +2,20 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Globe, Lock, User } from 'lucide-react';
+import { Globe, Lock, Moon, Sun, User } from 'lucide-react';
 import { apiFetch, AuthSession, saveSession } from '@/lib/api';
 import {
   applyDocumentDirection,
   getSavedLocale,
   Locale,
 } from '@/lib/design-tokens';
+import { applyTheme, getSavedTheme, ThemeMode } from '@/lib/theme';
 import { Button, ErrorBanner, Input, Surface } from '@/components/ui';
 
 export default function LoginPage() {
   const router = useRouter();
   const [locale, setLocale] = useState<Locale>('ar');
+  const [theme, setTheme] = useState<ThemeMode>('light');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -23,7 +25,16 @@ export default function LoginPage() {
     const saved = getSavedLocale();
     setLocale(saved);
     applyDocumentDirection(saved);
+    const savedTheme = getSavedTheme();
+    setTheme(savedTheme);
+    applyTheme(savedTheme);
   }, []);
+
+  function toggleTheme() {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    applyTheme(next);
+  }
 
   function toggleLocale() {
     const next: Locale = locale === 'ar' ? 'en' : 'ar';
@@ -66,14 +77,28 @@ export default function LoginPage() {
             {isAr ? 'نظام الإدارة المدرسية' : 'Academic Operations ERP'}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={toggleLocale}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] border border-academic-border bg-academic-surface text-[12px] font-mono text-academic-text hover:bg-academic-bg transition-colors duration-150"
-        >
-          <Globe className="w-3.5 h-3.5 text-academic-muted" strokeWidth={1.75} />
-          {isAr ? 'EN' : 'AR'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="inline-flex items-center justify-center p-1.5 rounded-[4px] border border-academic-border bg-academic-surface text-academic-text hover:bg-academic-bg transition-colors duration-150"
+            aria-label="Toggle dark mode"
+          >
+            {theme === 'dark' ? (
+              <Sun className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-academic-muted" strokeWidth={1.75} />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={toggleLocale}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] border border-academic-border bg-academic-surface text-[12px] font-mono text-academic-text hover:bg-academic-bg transition-colors duration-150"
+          >
+            <Globe className="w-3.5 h-3.5 text-academic-muted" strokeWidth={1.75} />
+            {isAr ? 'EN' : 'AR'}
+          </button>
+        </div>
       </div>
 
       <div className="w-full max-w-[380px] mx-auto my-auto py-8">

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { COLORS, sharedStyles } from '../theme';
+import { ThemeColors, useAppTheme } from '../theme';
 
 const DAYS_AR = ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء'];
 
@@ -37,6 +37,8 @@ export function StudentSummaryScreen({
     bus: { routeName: string; plateNumber: string };
   }[];
 }) {
+  const { colors, sharedStyles } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [weekOffset, setWeekOffset] = useState(0);
 
   const weekDates = useMemo(() => {
@@ -59,21 +61,21 @@ export function StudentSummaryScreen({
       <View style={styles.kpiRow}>
         <View style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>السلوك</Text>
-          <Text style={[styles.kpiValue, { color: netBehavior >= 0 ? COLORS.primary : COLORS.dangerText }]}>
+          <Text style={[styles.kpiValue, { color: netBehavior >= 0 ? colors.primary : colors.dangerText }]}>
             {netBehavior > 0 ? `+${netBehavior}` : netBehavior}
           </Text>
         </View>
         <View style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>التأخر</Text>
-          <Text style={[styles.kpiValue, { color: '#92400E' }]}>{lateCount}</Text>
+          <Text style={[styles.kpiValue, { color: colors.warningText }]}>{lateCount}</Text>
         </View>
         <View style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>الغياب</Text>
-          <Text style={[styles.kpiValue, { color: COLORS.dangerText }]}>{absentCount}</Text>
+          <Text style={[styles.kpiValue, { color: colors.dangerText }]}>{absentCount}</Text>
         </View>
         <View style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>الحضور</Text>
-          <Text style={[styles.kpiValue, { color: COLORS.primary }]}>{presentCount}</Text>
+          <Text style={[styles.kpiValue, { color: colors.primary }]}>{presentCount}</Text>
         </View>
       </View>
 
@@ -105,14 +107,14 @@ export function StudentSummaryScreen({
           const rec = attendanceList.find((r) => r.date.slice(0, 10) === dateStr);
           const cellStyle =
             rec?.status === 'PRESENT'
-              ? { bg: '#ECFDF5', text: '#065F46', label: 'حاضر' }
+              ? { bg: colors.successBg, text: colors.successText, label: 'حاضر' }
               : rec?.status === 'ABSENT'
-                ? { bg: '#FEF2F2', text: '#B91C1C', label: 'غائب' }
+                ? { bg: colors.dangerBg, text: colors.dangerText, label: 'غائب' }
                 : rec?.status === 'LATE'
-                  ? { bg: '#FFFBEB', text: '#92400E', label: 'متأخر' }
+                  ? { bg: colors.warningBg, text: colors.warningText, label: 'متأخر' }
                   : rec?.status === 'EXCUSED'
-                    ? { bg: '#F3F4F6', text: '#4B5563', label: 'بعذر' }
-                    : { bg: COLORS.surface, text: COLORS.muted, label: '—' };
+                    ? { bg: colors.neutralBg, text: colors.neutralText, label: 'بعذر' }
+                    : { bg: colors.surface, text: colors.muted, label: '—' };
 
           return (
             <View
@@ -210,7 +212,8 @@ export function StudentSummaryScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(COLORS: ThemeColors) {
+  return StyleSheet.create({
   kpiRow: {
     flexDirection: 'row',
     gap: 8,
@@ -221,8 +224,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 6,
-    paddingVertical: 10,
+    borderRadius: 12,
+    paddingVertical: 11,
     alignItems: 'center',
   },
   kpiLabel: {
@@ -260,7 +263,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row-reverse',
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 6,
+    borderRadius: 12,
     overflow: 'hidden',
   },
   dayCell: {
@@ -288,8 +291,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 6,
-    padding: 10,
+    borderRadius: 12,
+    padding: 12,
     marginBottom: 8,
     flexDirection: 'row',
     alignItems: 'center',
@@ -330,3 +333,4 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
 });
+}

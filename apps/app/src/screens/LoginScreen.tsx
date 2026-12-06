@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   SafeAreaView,
   ScrollView,
@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { appFetch, UserContextResponse } from '../api';
-import { COLORS, sharedStyles } from '../theme';
+import { AppIcon } from '../components/AppIcon';
+import { ThemeColors, useAppTheme } from '../theme';
 
 type AuthMode = 'login' | 'activate';
 
@@ -19,6 +20,8 @@ export function LoginScreen({
 }: {
   onAuthenticated: (data: UserContextResponse, token?: string) => void;
 }) {
+  const { isDark, colors, sharedStyles, toggleTheme } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -61,11 +64,27 @@ export function LoginScreen({
 
   return (
     <SafeAreaView style={styles.authContainer}>
-      <StatusBar style="dark" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
       >
+        <View style={styles.topActions}>
+          <TouchableOpacity
+            style={styles.themeBtn}
+            onPress={toggleTheme}
+            accessibilityLabel="Toggle dark mode"
+          >
+            <AppIcon
+              name={isDark ? 'sun' : 'moon'}
+              color={isDark ? '#FBBF24' : colors.text}
+              size={16}
+            />
+            <Text style={styles.themeBtnText}>
+              {isDark ? 'الوضع الفاتح' : 'الوضع الداكن'}
+            </Text>
+          </TouchableOpacity>
+        </View>
         <View style={styles.authCard}>
           <View style={styles.authHeader}>
             <View style={styles.brandMark} />
@@ -107,14 +126,14 @@ export function LoginScreen({
               <TextInput
                 style={sharedStyles.input}
                 placeholder="كود ربط الطالب (مثال: PAR-1010)"
-                placeholderTextColor={COLORS.muted}
+                placeholderTextColor={colors.muted}
                 value={inviteCode}
                 onChangeText={setInviteCode}
               />
               <TextInput
                 style={sharedStyles.input}
                 placeholder="الاسم الكامل لولي الأمر"
-                placeholderTextColor={COLORS.muted}
+                placeholderTextColor={colors.muted}
                 value={fullName}
                 onChangeText={setFullName}
               />
@@ -124,7 +143,7 @@ export function LoginScreen({
           <TextInput
             style={sharedStyles.input}
             placeholder="اسم المستخدم"
-            placeholderTextColor={COLORS.muted}
+            placeholderTextColor={colors.muted}
             autoCapitalize="none"
             value={username}
             onChangeText={setUsername}
@@ -132,7 +151,7 @@ export function LoginScreen({
           <TextInput
             style={sharedStyles.input}
             placeholder="كلمة المرور"
-            placeholderTextColor={COLORS.muted}
+            placeholderTextColor={colors.muted}
             secureTextEntry
             value={password}
             onChangeText={setPassword}
@@ -197,7 +216,8 @@ export function LoginScreen({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(COLORS: ThemeColors) {
+  return StyleSheet.create({
   authContainer: {
     flex: 1,
     backgroundColor: COLORS.bg,
@@ -207,15 +227,43 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 16,
   },
+  topActions: {
+    maxWidth: 420,
+    width: '100%',
+    alignSelf: 'center',
+    alignItems: 'flex-start',
+    marginBottom: 10,
+  },
+  themeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  themeBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
   authCard: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 8,
+    borderRadius: 16,
     padding: 20,
     maxWidth: 420,
     width: '100%',
     alignSelf: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 2,
   },
   authHeader: {
     alignItems: 'center',
@@ -242,7 +290,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row-reverse',
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 6,
+    borderRadius: 10,
     marginBottom: 14,
     overflow: 'hidden',
   },
@@ -283,9 +331,9 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 5,
-    backgroundColor: COLORS.bg,
-    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfaceAlt,
+    paddingVertical: 8,
     paddingHorizontal: 8,
     alignItems: 'center',
   },
@@ -300,3 +348,4 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 });
+}

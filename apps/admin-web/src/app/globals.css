@@ -5,15 +5,39 @@
 @tailwind utilities;
 
 :root {
-  --color-primary: #204D3B;
-  --color-primary-hover: #163B2D;
-  --color-accent: #B49A65;
-  --color-bg: #F7F7F3;
-  --color-surface: #FFFFFF;
-  --color-text: #222824;
-  --color-text-secondary: #687169;
-  --color-border: #E0E3DD;
-  --color-selected: #E9F0EA;
+  color-scheme: light;
+  --color-primary-rgb: 32 77 59;
+  --color-primary-hover-rgb: 22 59 45;
+  --color-accent-rgb: 180 154 101;
+  --color-bg-rgb: 247 247 243;
+  --color-surface-rgb: 255 255 255;
+  --color-text-rgb: 34 40 36;
+  --color-muted-rgb: 104 113 105;
+  --color-border-rgb: 224 227 221;
+  --color-selected-rgb: 233 240 234;
+
+  --color-primary: rgb(var(--color-primary-rgb));
+  --color-primary-hover: rgb(var(--color-primary-hover-rgb));
+  --color-accent: rgb(var(--color-accent-rgb));
+  --color-bg: rgb(var(--color-bg-rgb));
+  --color-surface: rgb(var(--color-surface-rgb));
+  --color-text: rgb(var(--color-text-rgb));
+  --color-text-secondary: rgb(var(--color-muted-rgb));
+  --color-border: rgb(var(--color-border-rgb));
+  --color-selected: rgb(var(--color-selected-rgb));
+}
+
+html.dark {
+  color-scheme: dark;
+  --color-primary-rgb: 46 139 98;
+  --color-primary-hover-rgb: 37 115 81;
+  --color-accent-rgb: 201 171 110;
+  --color-bg-rgb: 15 20 18;
+  --color-surface-rgb: 24 31 28;
+  --color-text-rgb: 237 242 238;
+  --color-muted-rgb: 152 165 156;
+  --color-border-rgb: 42 53 47;
+  --color-selected-rgb: 29 53 42;
 }
 
 html,

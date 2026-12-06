@@ -1,13 +1,12 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   Animated,
   PanResponder,
   Platform,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
-import { COLORS } from '../theme';
+import { ThemeColors, useAppTheme } from '../theme';
 import { AppIcon } from './AppIcon';
 
 const TRIGGER_THRESHOLD = 46;
@@ -22,6 +21,8 @@ export function SwipeToReply({
   onReply: () => void;
   children: React.ReactNode;
 }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const translateX = useRef(new Animated.Value(0)).current;
   const triggered = useRef(false);
   const onReplyRef = useRef(onReply);
@@ -102,7 +103,8 @@ export function SwipeToReply({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(COLORS: ThemeColors) {
+  return StyleSheet.create({
   wrap: {
     position: 'relative',
     justifyContent: 'center',
@@ -124,3 +126,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 });
+}
