@@ -33,6 +33,10 @@ enum StudentStatus {
   ACTIVE
   GRADUATED
   TRANSFERRED
+  WITHDRAWN
+  ON_HOLD
+  REPEATING
+  SUPPLEMENTARY
 }
 
 model School {
@@ -41,9 +45,10 @@ model School {
   slug      String   @unique
   code      String   @unique // Short code used for student/school identification
   logoUrl       String?
-  isActive      Boolean  @default(true)
-  gradingConfig Json?
-  createdAt     DateTime @default(now())
+  isActive            Boolean  @default(true)
+  gradingConfig       Json?
+  studentPolicyConfig Json?
+  createdAt           DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   modules            SchoolModule[]
@@ -66,6 +71,7 @@ model School {
   teacherAssignments     TeacherSubjectAssignment[]
   customFieldDefinitions CustomFieldDefinition[]
   fieldOverrides         SchoolFieldOverride[]
+  exitPledges            ExitPledge[]
 }
 
 model ModuleDefinition {
@@ -290,6 +296,12 @@ model StudentProfile {
   inviteUsesCount  Int           @default(0)
   status           StudentStatus @default(ACTIVE)
   graduatedYear    String?
+  enrollmentNumber String?
+  genderTrack      String?
+  studyMode        String?       @default("REGULAR")
+  enrollmentType   String?       @default("NEW")
+  seatBookedPaid   Boolean       @default(false)
+  scholarshipJson  Json?
   customFields     Json?
   version          Int           @default(1)
 
@@ -305,6 +317,7 @@ model StudentProfile {
   busAssignments    BusAssignment[]
   busTripEvents     BusTripEvent[]
   feeInvoices       FeeInvoice[]
+  exitPledges       ExitPledge[]
 
   @@unique([schoolId, academicCode])
   @@index([schoolId])
@@ -704,6 +717,31 @@ model FeePayment {
   paidAt       DateTime @default(now())
 
   invoice FeeInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+enum PledgeStatus {
+  OPEN
+  FULFILLED
+  OVERDUE
+}
+
+model ExitPledge {
+  id               String       @id @default(cuid())
+  schoolId         String
+  studentProfileId String
+  remainingAmount  Decimal      @db.Decimal(10, 2)
+  dueDate          DateTime
+  signedByName     String?
+  pledgeNotes      String?      @db.Text
+  status           PledgeStatus @default(OPEN)
+  alertSentAt      DateTime?
+  createdAt        DateTime     @default(now())
+
+  school         School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  studentProfile StudentProfile @relation(fields: [studentProfileId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, status, dueDate])
+  @@index([studentProfileId])
 }
 
 // ==========================================

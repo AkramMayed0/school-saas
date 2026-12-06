@@ -22,6 +22,7 @@ import { getJwtSecret } from '../config/security-config';
 import {
   CustomFieldFilterInput,
   formatCustomFieldDisplayValue,
+  normalizeStudentPolicyConfig,
 } from '@school-saas/shared';
 import { AccessScopeService } from '../access-scope/access-scope.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -45,6 +46,7 @@ import {
   UpdateClassroomPeriodsDto,
   UpdateStaffDto,
   UpdateStudentDto,
+  UpdateStudentPolicyDto,
   UpdateTimetableSlotDto,
 } from './dto/school-admin.dto';
 
@@ -631,6 +633,9 @@ export class SchoolAdminService {
     const copyClassrooms = dto.copyClassrooms !== false;
     const promoteStudents = dto.promoteStudents !== false;
     const repeatSet = new Set(dto.repeatStudentIds ?? []);
+    const holdSet = new Set(dto.holdStudentIds ?? []);
+    const withdrawnSet = new Set(dto.withdrawnStudentIds ?? []);
+    const supplementarySet = new Set(dto.supplementaryStudentIds ?? []);
 
     return this.prisma.$transaction(async (tx) => {
       await tx.academicYear.updateMany({
@@ -717,11 +722,34 @@ export class SchoolAdminService {
             },
           });
 
-          if (repeatSet.has(st.id)) {
+          if (withdrawnSet.has(st.id)) {
+            await tx.studentProfile.update({
+              where: { id: st.id },
+              data: { status: StudentStatus.WITHDRAWN, classroomId: null },
+            });
+            continue;
+          }
+
+          if (holdSet.has(st.id)) {
+            await tx.studentProfile.update({
+              where: { id: st.id },
+              data: { status: StudentStatus.ON_HOLD, classroomId: null },
+            });
+            continue;
+          }
+
+          if (repeatSet.has(st.id) || supplementarySet.has(st.id)) {
+            const nextStatus = supplementarySet.has(st.id)
+              ? StudentStatus.SUPPLEMENTARY
+              : StudentStatus.REPEATING;
             const targetRoomId = oldToNewRoom.get(st.classroom.id) ?? null;
             await tx.studentProfile.update({
               where: { id: st.id },
-              data: { classroomId: targetRoomId },
+              data: {
+                classroomId: targetRoomId,
+                status: nextStatus,
+                enrollmentType: 'REPEATING',
+              },
             });
             await tx.studentEnrollment.upsert({
               where: {
@@ -730,13 +758,13 @@ export class SchoolAdminService {
                   academicYearId: newYear.id,
                 },
               },
-              update: { classroomId: targetRoomId, status: StudentStatus.ACTIVE },
+              update: { classroomId: targetRoomId, status: nextStatus },
               create: {
                 schoolId,
                 studentProfileId: st.id,
                 academicYearId: newYear.id,
                 classroomId: targetRoomId,
-                status: StudentStatus.ACTIVE,
+                status: nextStatus,
               },
             });
             repeatedCount++;
@@ -1305,6 +1333,14 @@ export class SchoolAdminService {
           address: dto.address?.trim() || null,
           studentPhone: dto.studentPhone?.trim() || null,
           guardianPhone: dto.guardianPhone?.trim() || null,
+          enrollmentNumber: dto.enrollmentNumber?.trim() || null,
+          genderTrack: dto.genderTrack?.trim() || null,
+          studyMode: dto.studyMode?.trim() || 'REGULAR',
+          enrollmentType: dto.enrollmentType?.trim() || 'NEW',
+          seatBookedPaid: Boolean(dto.seatBookedPaid),
+          scholarshipJson: dto.scholarshipJson
+            ? (dto.scholarshipJson as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
           customFields: normalizedCustomFields
             ? (normalizedCustomFields as Prisma.InputJsonValue)
             : Prisma.JsonNull,
@@ -1313,6 +1349,19 @@ export class SchoolAdminService {
           classroom: { include: { grade: true } },
         },
       });
+
+      if (dto.registrationFeeAmount && dto.registrationFeeAmount > 0) {
+        await tx.feeInvoice.create({
+          data: {
+            schoolId,
+            studentProfileId: profile.id,
+            title: 'رسوم التسجيل والحجز',
+            amount: dto.registrationFeeAmount,
+            dueDate: new Date(),
+            status: dto.seatBookedPaid ? InvoiceStatus.PAID : InvoiceStatus.PENDING,
+          },
+        });
+      }
 
       return { user, profile };
     };
@@ -1467,6 +1516,28 @@ export class SchoolAdminService {
           ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
           ...(dto.studentPhone !== undefined ? { studentPhone: dto.studentPhone?.trim() || null } : {}),
           ...(dto.guardianPhone !== undefined ? { guardianPhone: dto.guardianPhone?.trim() || null } : {}),
+          ...(dto.enrollmentNumber !== undefined
+            ? { enrollmentNumber: dto.enrollmentNumber?.trim() || null }
+            : {}),
+          ...(dto.genderTrack !== undefined
+            ? { genderTrack: dto.genderTrack?.trim() || null }
+            : {}),
+          ...(dto.studyMode !== undefined
+            ? { studyMode: dto.studyMode?.trim() || null }
+            : {}),
+          ...(dto.enrollmentType !== undefined
+            ? { enrollmentType: dto.enrollmentType?.trim() || null }
+            : {}),
+          ...(dto.seatBookedPaid !== undefined
+            ? { seatBookedPaid: dto.seatBookedPaid }
+            : {}),
+          ...(dto.scholarshipJson !== undefined
+            ? {
+                scholarshipJson: dto.scholarshipJson
+                  ? (dto.scholarshipJson as Prisma.InputJsonValue)
+                  : Prisma.JsonNull,
+              }
+            : {}),
           ...(normalizedCustomFields !== undefined
             ? {
                 customFields: normalizedCustomFields
@@ -2405,5 +2476,26 @@ export class SchoolAdminService {
 
     await this.prisma.teacherSubjectAssignment.delete({ where: { id } });
     return { success: true };
+  }
+
+  async getStudentPolicy(schoolId: string) {
+    const school = await this.prisma.school.findUnique({
+      where: { id: schoolId },
+      select: { studentPolicyConfig: true },
+    });
+    return { config: normalizeStudentPolicyConfig(school?.studentPolicyConfig) };
+  }
+
+  async updateStudentPolicy(schoolId: string, dto: UpdateStudentPolicyDto) {
+    const existing = await this.getStudentPolicy(schoolId);
+    const next = normalizeStudentPolicyConfig({
+      ...existing.config,
+      ...dto,
+    });
+    await this.prisma.school.update({
+      where: { id: schoolId },
+      data: { studentPolicyConfig: next as unknown as Prisma.InputJsonValue },
+    });
+    return { config: next };
   }
 }

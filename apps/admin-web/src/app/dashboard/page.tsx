@@ -19,6 +19,7 @@ import {
   MessageCircle,
   MessageSquare,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Settings,
@@ -77,6 +78,7 @@ import {
   BulkImportStudentsPanel,
 } from '@/components/features/students/BulkImportStudentsPanel';
 import {
+  ExtendedStudentStatus,
   StudentDetailDrawer,
   StudentDetailItem,
 } from '@/components/features/students/StudentDetailDrawer';
@@ -96,8 +98,16 @@ import {
 import { toast } from '@/components/ui/Toast';
 import {
   CustomFieldFilterOperator,
+  DEFAULT_STUDENT_POLICY_CONFIG,
+  EnrollmentType,
+  GenderTrack,
   normalizeCustomFieldOptions,
+  SchoolStudentPolicyConfig,
+  StudentScholarshipInfo,
+  StudyMode,
 } from '@school-saas/shared';
+import { openPrintDocument } from '@/lib/print';
+import { StudentPolicySettingsPanel } from '@/components/features/settings/StudentPolicySettingsPanel';
 import {
   CustomFieldDefinition,
   CustomFieldSchemaResponse,
@@ -185,8 +195,14 @@ interface StudentItem {
   id: string;
   academicCode: string;
   parentInviteCode: string;
-  status?: 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED';
+  status?: ExtendedStudentStatus;
   graduatedYear?: string | null;
+  enrollmentNumber?: string | null;
+  genderTrack?: GenderTrack | null;
+  studyMode?: StudyMode | null;
+  enrollmentType?: EnrollmentType | null;
+  seatBookedPaid?: boolean;
+  scholarshipJson?: StudentScholarshipInfo | null;
   initialPassword?: string | null;
   birthDate?: string | null;
   district?: string | null;
@@ -213,8 +229,9 @@ export default function SchoolDashboardPage() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [schoolId, setSchoolId] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
-  const [settingsSection, setSettingsSection] = useState<'profile' | 'customization'>('profile');
+  const [settingsSection, setSettingsSection] = useState<'profile' | 'customization' | 'policies'>('profile');
   const [unsavedCustomization, setUnsavedCustomization] = useState(false);
+  const [studentPolicy, setStudentPolicy] = useState<SchoolStudentPolicyConfig>(DEFAULT_STUDENT_POLICY_CONFIG);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -306,7 +323,7 @@ export default function SchoolDashboardPage() {
       setLoading(true);
       setError('');
       try {
-        const [ov, st, sf, pr, al, cfSchema] = await Promise.all([
+        const [ov, st, sf, pr, al, cfSchema, policyRes] = await Promise.all([
           apiFetch<OverviewData>('/school-admin/overview', { schoolId: sid }),
           apiFetch<StudentItem[]>('/school-admin/students', { schoolId: sid }),
           manageAllowed
@@ -326,6 +343,9 @@ export default function SchoolDashboardPage() {
             overrides: [],
             presets: [],
           })),
+          apiFetch<{ config: SchoolStudentPolicyConfig }>('/school-admin/student-policy', {
+            schoolId: sid,
+          }).catch(() => ({ config: DEFAULT_STUDENT_POLICY_CONFIG })),
         ]);
         setOverview(ov);
         setStudents(st);
@@ -334,6 +354,7 @@ export default function SchoolDashboardPage() {
         setAlerts(al.alerts);
         setStudentFieldDefs(cfSchema.definitions || []);
         setStudentFieldOverrides(cfSchema.overrides || []);
+        setStudentPolicy(policyRes.config || DEFAULT_STUDENT_POLICY_CONFIG);
 
         if (groupsEnabled) {
           const gr = await apiFetch<GroupItem[]>('/groups', { schoolId: sid });
@@ -481,6 +502,82 @@ export default function SchoolDashboardPage() {
         setError(err instanceof Error ? err.message : 'Failed to load completeness report');
       }
     }
+  }
+
+  function printGeneralGradeRoster() {
+    const sourceList = (directory?.items && directory.items.length > 0 ? directory.items : students).filter(
+      (s) => !studentClassFilter || s.classroom?.id === studentClassFilter,
+    );
+    const classroomLabel = studentClassFilter
+      ? overview?.classrooms.find((c) => c.id === studentClassFilter)
+      : null;
+    const heading = classroomLabel
+      ? `${classroomLabel.grade.name} — ${classroomLabel.name}`
+      : isAr
+        ? 'جميع الصفوف والفصول'
+        : 'All Grades & Classrooms';
+
+    const rowsHtml = sourceList
+      .map((s, idx) => {
+        const cls = s.classroom ? `${s.classroom.grade.name} - ${s.classroom.name}` : '—';
+        const mode =
+          s.studyMode === 'HOMESCHOOL'
+            ? isAr
+              ? 'منازلي'
+              : 'Homeschool'
+            : isAr
+              ? 'منتظم'
+              : 'Regular';
+        const track =
+          s.genderTrack === 'GIRLS' ? (isAr ? 'بنات' : 'Girls') : isAr ? 'بنين' : 'Boys';
+        const sch = s.scholarshipJson?.isActive ? s.scholarshipJson.name : '—';
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td>${s.user.fullName}</td>
+          <td>${s.enrollmentNumber || s.academicCode}</td>
+          <td>${cls}</td>
+          <td>${track} / ${mode}</td>
+          <td>${s.status || 'ACTIVE'}</td>
+          <td>${sch}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const html = `
+      <div class="sheet">
+        <div class="header">
+          <div class="brand">
+            <h1>${activeMembership?.schoolName || 'المدرسة'}</h1>
+            <p>${isAr ? 'كشف عام للطلاب حسب الصف' : 'General Student Roster'}</p>
+          </div>
+          <div class="doc-meta">
+            <strong>${heading}</strong>
+            <span>${new Date().toLocaleDateString(isAr ? 'ar-SA' : 'en-US')}</span>
+          </div>
+        </div>
+        <div class="info-grid">
+          <div class="info-item"><span>${isAr ? 'إجمالي الطلاب بالكشف' : 'Total Students'}</span><strong>${sourceList.length}</strong></div>
+          <div class="info-item"><span>${isAr ? 'النطاق' : 'Scope'}</span><strong>${heading}</strong></div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>${isAr ? 'اسم الطالب' : 'Student Name'}</th>
+              <th>${isAr ? 'رقم القيد / الكود' : 'Enrollment / Code'}</th>
+              <th>${isAr ? 'الصف والفصل' : 'Class'}</th>
+              <th>${isAr ? 'المسار / الدراسة' : 'Track / Mode'}</th>
+              <th>${isAr ? 'الحالة' : 'Status'}</th>
+              <th>${isAr ? 'المنحة' : 'Scholarship'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || `<tr><td colspan="7" style="text-align:center">${isAr ? 'لا يوجد طلاب' : 'No students'}</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    `;
+    openPrintDocument(isAr ? `كشف عام - ${heading}` : `General Roster - ${heading}`, html, isAr ? 'rtl' : 'ltr');
   }
 
   async function exportStudentsCSV() {
@@ -726,6 +823,7 @@ export default function SchoolDashboardPage() {
                 grades={overview.grades}
                 classrooms={overview.classrooms}
                 staff={staff}
+                studentPolicy={studentPolicy}
                 students={students}
                 activeModules={activeModules}
                 locale={locale}
@@ -798,6 +896,15 @@ export default function SchoolDashboardPage() {
                   >
                     <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>{isAr ? 'تصدير بيانات الطلاب' : 'Export CSV'}</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={printGeneralGradeRoster}
+                    disabled={students.length === 0}
+                  >
+                    <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>{isAr ? 'كشف عام للصف' : 'General Roster'}</span>
                   </Button>
                 </div>
 
@@ -1273,10 +1380,22 @@ export default function SchoolDashboardPage() {
                       onClick={() => setSettingsSection('customization')}>
                       {isAr ? 'تخصيص بيانات الطلاب' : 'Student customization'}
                     </Button>
+                    <Button type="button" size="sm"
+                      variant={settingsSection === 'policies' ? 'primary' : 'secondary'}
+                      aria-pressed={settingsSection === 'policies'}
+                      onClick={() => setSettingsSection('policies')}>
+                      {isAr ? 'سياسة القيد والمنح والترحيل' : 'Enrollment & Policies'}
+                    </Button>
                   </nav>
                 )}
 
-                {canManageSchool && settingsSection === 'customization' ? (
+                {canManageSchool && settingsSection === 'policies' ? (
+                  <StudentPolicySettingsPanel
+                    schoolId={schoolId}
+                    locale={locale}
+                    onPolicyChanged={(cfg) => setStudentPolicy(cfg)}
+                  />
+                ) : canManageSchool && settingsSection === 'customization' ? (
                   <CustomFieldsSettingsPanel
                     schoolId={schoolId}
                     locale={locale}
@@ -1377,6 +1496,7 @@ export default function SchoolDashboardPage() {
         activeModules={activeModules}
         customFieldDefs={studentFieldDefs}
         fieldOverrides={studentFieldOverrides}
+        studentPolicy={studentPolicy}
         locale={locale}
         onClose={() => setSelectedStudent(null)}
         onUpdated={() => loadAll(schoolId, Boolean(hasGroupsModule))}
@@ -1388,6 +1508,7 @@ export default function SchoolDashboardPage() {
         classrooms={overview?.classrooms || []}
         customFieldDefs={studentFieldDefs}
         fieldOverrides={studentFieldOverrides}
+        studentPolicy={studentPolicy}
         locale={locale}
         onClose={() => setShowAddStudent(false)}
         onCreated={() => loadAll(schoolId, Boolean(hasGroupsModule))}

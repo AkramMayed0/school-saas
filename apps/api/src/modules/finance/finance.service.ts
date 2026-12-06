@@ -1,9 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { InvoiceStatus, SchoolRole } from '@prisma/client';
+import { InvoiceStatus, PledgeStatus, SchoolRole } from '@prisma/client';
+import { normalizeStudentPolicyConfig } from '@school-saas/shared';
 import { AccessScopeService } from '../../core/access-scope/access-scope.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateBulkInvoiceDto,
+  CreateExitPledgeDto,
+  CreateInstallmentsDto,
   CreateInvoiceDto,
   RecordPaymentDto,
   UpdateInvoiceDto,
@@ -186,5 +189,158 @@ export class FinanceService {
 
       return { payment, invoice: updatedInvoice };
     });
+  }
+
+  async createInstallments(schoolId: string, dto: CreateInstallmentsDto) {
+    const student = await this.prisma.studentProfile.findFirst({
+      where: { id: dto.studentProfileId, schoolId },
+    });
+    if (!student) {
+      throw new NotFoundException('Student not found in this school');
+    }
+    if (!dto.installments || dto.installments.length === 0) {
+      throw new BadRequestException('At least one installment is required');
+    }
+    const created = await this.prisma.$transaction(
+      dto.installments.map((inst) =>
+        this.prisma.feeInvoice.create({
+          data: {
+            schoolId,
+            studentProfileId: dto.studentProfileId,
+            title: inst.title.trim(),
+            amount: inst.amount,
+            dueDate: new Date(inst.dueDate),
+            status: InvoiceStatus.PENDING,
+          },
+        }),
+      ),
+    );
+    return { count: created.length, invoices: created };
+  }
+
+  async listPledges(schoolId: string, studentProfileId?: string) {
+    return this.prisma.exitPledge.findMany({
+      where: {
+        schoolId,
+        ...(studentProfileId ? { studentProfileId } : {}),
+      },
+      include: {
+        studentProfile: {
+          include: {
+            user: { select: { fullName: true } },
+            classroom: { include: { grade: true } },
+          },
+        },
+      },
+      orderBy: { dueDate: 'asc' },
+    });
+  }
+
+  async createPledge(schoolId: string, dto: CreateExitPledgeDto) {
+    const student = await this.prisma.studentProfile.findFirst({
+      where: { id: dto.studentProfileId, schoolId },
+    });
+    if (!student) {
+      throw new NotFoundException('Student not found in this school');
+    }
+    return this.prisma.exitPledge.create({
+      data: {
+        schoolId,
+        studentProfileId: dto.studentProfileId,
+        remainingAmount: dto.remainingAmount,
+        dueDate: new Date(dto.dueDate),
+        signedByName: dto.signedByName?.trim() || null,
+        pledgeNotes: dto.pledgeNotes?.trim() || null,
+        status: PledgeStatus.OPEN,
+      },
+    });
+  }
+
+  async fulfillPledge(schoolId: string, pledgeId: string) {
+    const pledge = await this.prisma.exitPledge.findFirst({
+      where: { id: pledgeId, schoolId },
+    });
+    if (!pledge) {
+      throw new NotFoundException('Pledge not found');
+    }
+    return this.prisma.exitPledge.update({
+      where: { id: pledgeId },
+      data: { status: PledgeStatus.FULFILLED },
+    });
+  }
+
+  async checkDuePledgeAlerts(schoolId: string) {
+    const school = await this.prisma.school.findUnique({
+      where: { id: schoolId },
+      select: { studentPolicyConfig: true },
+    });
+    const policy = normalizeStudentPolicyConfig(school?.studentPolicyConfig);
+    const thresholdDate = new Date(
+      Date.now() + policy.pledgeAlertDaysBefore * 24 * 60 * 60 * 1000,
+    );
+
+    const duePledges = await this.prisma.exitPledge.findMany({
+      where: {
+        schoolId,
+        status: PledgeStatus.OPEN,
+        alertSentAt: null,
+        dueDate: { lte: thresholdDate },
+      },
+      include: {
+        studentProfile: {
+          include: {
+            user: { select: { fullName: true } },
+            parentLinks: { select: { parentUserId: true } },
+          },
+        },
+      },
+    });
+
+    if (duePledges.length === 0) {
+      return { alertsSent: 0 };
+    }
+
+    const adminMemberships = await this.prisma.schoolMembership.findMany({
+      where: {
+        schoolId,
+        isActive: true,
+        roles: {
+          some: {
+            role: { in: [SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL] },
+          },
+        },
+      },
+      select: { userId: true },
+    });
+    const adminUserIds = adminMemberships.map((m) => m.userId);
+
+    const now = new Date();
+    for (const pledge of duePledges) {
+      const recipientIds = Array.from(
+        new Set([
+          ...adminUserIds,
+          ...pledge.studentProfile.parentLinks.map((l) => l.parentUserId),
+        ]),
+      );
+      const dueStr = pledge.dueDate.toISOString().slice(0, 10);
+      await this.prisma.notification.createMany({
+        data: recipientIds.map((userId) => ({
+          schoolId,
+          userId,
+          title: `تنبيه قرب انتهاء تعهد سداد — ${pledge.studentProfile.user.fullName}`,
+          body: `المبلغ المتبقي ${Number(pledge.remainingAmount)} يستحق بتاريخ ${dueStr}.`,
+          type: 'PLEDGE_DUE',
+        })),
+      });
+      await this.prisma.exitPledge.update({
+        where: { id: pledge.id },
+        data: {
+          alertSentAt: now,
+          ...(pledge.dueDate < now ? { status: PledgeStatus.OVERDUE } : {}),
+        },
+      });
+    }
+
+    return { alertsSent: duePledges.length };
   }
 }

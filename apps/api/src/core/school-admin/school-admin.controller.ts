@@ -40,6 +40,7 @@ import {
   UpdateClassroomPeriodsDto,
   UpdateStaffDto,
   UpdateStudentDto,
+  UpdateStudentPolicyDto,
   UpdateTimetableSlotDto,
 } from './dto/school-admin.dto';
 import { SchoolAdminService } from './school-admin.service';
@@ -577,5 +578,25 @@ export class SchoolAdminController {
       req.schoolRoles,
       id,
     );
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Get('student-policy')
+  getStudentPolicy(@Req() req: { schoolId: string }) {
+    return this.schoolAdminService.getStudentPolicy(req.schoolId);
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Put('student-policy')
+  updateStudentPolicy(
+    @Req() req: { schoolId: string },
+    @Body() dto: UpdateStudentPolicyDto,
+  ) {
+    return this.schoolAdminService.updateStudentPolicy(req.schoolId, dto);
   }
 }

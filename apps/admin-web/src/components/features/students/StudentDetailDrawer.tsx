@@ -2,6 +2,14 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
+  DEFAULT_STUDENT_POLICY_CONFIG,
+  EnrollmentType,
+  GenderTrack,
+  SchoolStudentPolicyConfig,
+  StudentScholarshipInfo,
+  StudyMode,
+} from '@school-saas/shared';
+import {
   Check,
   ChevronLeft,
   ChevronRight,
@@ -24,12 +32,27 @@ import {
   SchoolFieldOverride,
 } from '@/components/features/settings/DynamicFieldsForm';
 
+export type ExtendedStudentStatus =
+  | 'ACTIVE'
+  | 'GRADUATED'
+  | 'TRANSFERRED'
+  | 'WITHDRAWN'
+  | 'ON_HOLD'
+  | 'REPEATING'
+  | 'SUPPLEMENTARY';
+
 export interface StudentDetailItem {
   id: string;
   academicCode: string;
   parentInviteCode: string;
-  status?: 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED';
+  status?: ExtendedStudentStatus;
   graduatedYear?: string | null;
+  enrollmentNumber?: string | null;
+  genderTrack?: GenderTrack | null;
+  studyMode?: StudyMode | null;
+  enrollmentType?: EnrollmentType | null;
+  seatBookedPaid?: boolean;
+  scholarshipJson?: StudentScholarshipInfo | null;
   initialPassword?: string | null;
   birthDate?: string | null;
   district?: string | null;
@@ -61,6 +84,7 @@ export function StudentDetailDrawer({
   activeModules,
   customFieldDefs = [],
   fieldOverrides = [],
+  studentPolicy = DEFAULT_STUDENT_POLICY_CONFIG,
   locale,
   onClose,
   onUpdated,
@@ -72,6 +96,7 @@ export function StudentDetailDrawer({
   activeModules: string[];
   customFieldDefs?: CustomFieldDefinition[];
   fieldOverrides?: SchoolFieldOverride[];
+  studentPolicy?: SchoolStudentPolicyConfig;
   locale: Locale;
   onClose: () => void;
   onUpdated: () => Promise<void>;
@@ -79,7 +104,39 @@ export function StudentDetailDrawer({
   const isAr = locale === 'ar';
   const [fullName, setFullName] = useState('');
   const [classroomId, setClassroomId] = useState('');
-  const [studentStatus, setStudentStatus] = useState<'ACTIVE' | 'GRADUATED' | 'TRANSFERRED'>('ACTIVE');
+  const [studentStatus, setStudentStatus] = useState<ExtendedStudentStatus>('ACTIVE');
+  const [enrollmentNumber, setEnrollmentNumber] = useState('');
+  const [genderTrack, setGenderTrack] = useState<GenderTrack>('BOYS');
+  const [studyMode, setStudyMode] = useState<StudyMode>('REGULAR');
+  const [enrollmentType, setEnrollmentType] = useState<EnrollmentType>('NEW');
+  const [seatBookedPaid, setSeatBookedPaid] = useState(false);
+  const [hasScholarship, setHasScholarship] = useState(false);
+  const [schName, setSchName] = useState('');
+  const [schType, setSchType] = useState('تفوق دراسي');
+  const [schDiscount, setSchDiscount] = useState('50');
+  const [schMinGrade, setSchMinGrade] = useState('90');
+  const [schRequestedTrack, setSchRequestedTrack] = useState('');
+  const [schNotes, setSchNotes] = useState('');
+  const [pledges, setPledges] = useState<
+    Array<{
+      id: string;
+      remainingAmount: number;
+      dueDate: string;
+      status: 'ACTIVE' | 'FULFILLED' | 'OVERDUE' | 'CANCELLED';
+      signedByName?: string | null;
+      pledgeNotes?: string | null;
+      fulfilledAt?: string | null;
+    }>
+  >([]);
+  const [pledgeAmount, setPledgeAmount] = useState('');
+  const [pledgeDueDate, setPledgeDueDate] = useState('');
+  const [pledgeSigner, setPledgeSigner] = useState('');
+  const [pledgeNotes, setPledgeNotes] = useState('');
+  const [savingPledge, setSavingPledge] = useState(false);
+  const [instRows, setInstRows] = useState<Array<{ title: string; amount: string; dueDate: string }>>([
+    { title: 'القسط الأول', amount: '', dueDate: '' },
+  ]);
+  const [savingInstallments, setSavingInstallments] = useState(false);
   const [birthDate, setBirthDate] = useState('');
   const [district, setDistrict] = useState('');
   const [address, setAddress] = useState('');
@@ -119,6 +176,35 @@ export function StudentDetailDrawer({
     setFullName(student.user.fullName);
     setClassroomId(student.classroom?.id || '');
     setStudentStatus(student.status ?? 'ACTIVE');
+    setEnrollmentNumber(student.enrollmentNumber || '');
+    setGenderTrack(student.genderTrack ?? 'BOYS');
+    setStudyMode(student.studyMode ?? 'REGULAR');
+    setEnrollmentType(student.enrollmentType ?? 'NEW');
+    setSeatBookedPaid(Boolean(student.seatBookedPaid));
+    const sch = student.scholarshipJson;
+    if (sch && sch.isActive) {
+      setHasScholarship(true);
+      setSchName(sch.name || '');
+      setSchType(sch.type || 'تفوق دراسي');
+      setSchDiscount(sch.discountPercent !== undefined ? String(sch.discountPercent) : '');
+      setSchMinGrade(sch.minRequiredGrade !== undefined ? String(sch.minRequiredGrade) : '');
+      setSchRequestedTrack(sch.requestedTrack || '');
+      setSchNotes(sch.notes || '');
+    } else {
+      setHasScholarship(false);
+      setSchName('');
+      setSchType('تفوق دراسي');
+      setSchDiscount('50');
+      setSchMinGrade('90');
+      setSchRequestedTrack('');
+      setSchNotes('');
+    }
+    setPledges([]);
+    setPledgeAmount('');
+    setPledgeDueDate('');
+    setPledgeSigner('');
+    setPledgeNotes('');
+    setInstRows([{ title: isAr ? 'القسط الأول' : 'Installment 1', amount: '', dueDate: '' }]);
     setBirthDate(student.birthDate || '');
     setDistrict(student.district || '');
     setAddress(student.address || '');
@@ -159,8 +245,126 @@ export function StudentDetailDrawer({
       apiFetch<typeof invoiceRows>(`/finance/invoices/student/${student.id}`, { schoolId })
         .then(setInvoiceRows)
         .catch(() => {});
+      if (studentPolicy.enableExitPledges) {
+        apiFetch<typeof pledges>(`/finance/pledges?studentProfileId=${student.id}`, { schoolId })
+          .then(setPledges)
+          .catch(() => {});
+      }
     }
-  }, [student, schoolId, activeModules]);
+  }, [student, schoolId, activeModules, studentPolicy.enableExitPledges, isAr]);
+
+  const gradeAveragePct = useMemo(() => {
+    if (gradeRows.length === 0) return null;
+    const totalScore = gradeRows.reduce((s, g) => s + Number(g.score || 0), 0);
+    const totalMax = gradeRows.reduce((s, g) => s + Number(g.maxScore || 0), 0);
+    if (totalMax <= 0) return null;
+    return Math.round((totalScore / totalMax) * 1000) / 10;
+  }, [gradeRows]);
+
+  async function refreshInvoicesAndPledges() {
+    if (!student) return;
+    const [invRes, pledgeRes] = await Promise.all([
+      apiFetch<typeof invoiceRows>(`/finance/invoices/student/${student.id}`, { schoolId }).catch(
+        () => invoiceRows,
+      ),
+      studentPolicy.enableExitPledges
+        ? apiFetch<typeof pledges>(`/finance/pledges?studentProfileId=${student.id}`, {
+            schoolId,
+          }).catch(() => pledges)
+        : Promise.resolve(pledges),
+    ]);
+    setInvoiceRows(invRes);
+    setPledges(pledgeRes);
+  }
+
+  async function handleCreateInstallments(e: React.FormEvent) {
+    e.preventDefault();
+    if (!student) return;
+    const valid = instRows
+      .filter((r) => r.title.trim() && Number(r.amount) > 0 && r.dueDate)
+      .map((r) => ({
+        title: r.title.trim(),
+        amount: Number(r.amount),
+        dueDate: r.dueDate,
+      }));
+    if (valid.length === 0) {
+      toast.error(isAr ? 'أدخل قسطاً واحداً صالحاً على الأقل' : 'Enter at least one valid installment');
+      return;
+    }
+    setSavingInstallments(true);
+    try {
+      await apiFetch('/finance/invoices/installments', {
+        method: 'POST',
+        schoolId,
+        body: JSON.stringify({ studentProfileId: student.id, installments: valid }),
+      });
+      toast.success(isAr ? 'تم إنشاء الأقساط المخصصة بنجاح' : 'Custom installments created');
+      setInstRows([{ title: isAr ? 'القسط الأول' : 'Installment 1', amount: '', dueDate: '' }]);
+      await refreshInvoicesAndPledges();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to create installments');
+    } finally {
+      setSavingInstallments(false);
+    }
+  }
+
+  async function handleCreatePledge(e: React.FormEvent) {
+    e.preventDefault();
+    if (!student || !pledgeAmount || !pledgeDueDate) return;
+    setSavingPledge(true);
+    try {
+      await apiFetch('/finance/pledges', {
+        method: 'POST',
+        schoolId,
+        body: JSON.stringify({
+          studentProfileId: student.id,
+          remainingAmount: Number(pledgeAmount),
+          dueDate: pledgeDueDate,
+          signedByName: pledgeSigner.trim() || undefined,
+          pledgeNotes: pledgeNotes.trim() || undefined,
+        }),
+      });
+      toast.success(isAr ? 'تم تسجيل التعهد المالي بنجاح' : 'Exit pledge recorded');
+      setPledgeAmount('');
+      setPledgeDueDate('');
+      setPledgeSigner('');
+      setPledgeNotes('');
+      await refreshInvoicesAndPledges();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to record pledge');
+    } finally {
+      setSavingPledge(false);
+    }
+  }
+
+  async function handleFulfillPledge(pledgeId: string) {
+    try {
+      await apiFetch(`/finance/pledges/${pledgeId}/fulfill`, {
+        method: 'PATCH',
+        schoolId,
+      });
+      toast.success(isAr ? 'تم إغلاق التعهد (تم السداد)' : 'Pledge fulfilled');
+      await refreshInvoicesAndPledges();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to fulfill pledge');
+    }
+  }
+
+  async function handleCheckPledgeAlerts() {
+    try {
+      const res = await apiFetch<{ alertsSent: number }>('/finance/pledges/check-alerts', {
+        method: 'POST',
+        schoolId,
+      });
+      toast.success(
+        isAr
+          ? `تم فحص التعهدات وإرسال ${res.alertsSent} تنبيه`
+          : `Checked pledges (${res.alertsSent} alerts sent)`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to check pledge alerts');
+    }
+  }
 
   const weekDates = useMemo(() => {
     const now = new Date();
@@ -195,13 +399,39 @@ export function StudentDetailDrawer({
     if (!student) return;
     setSaving(true);
     try {
+      const scholarshipPayload: StudentScholarshipInfo | null =
+        studentPolicy.enableScholarships && hasScholarship
+          ? {
+              isActive: true,
+              name: schName.trim() || (isAr ? 'منحة دراسية' : 'Scholarship'),
+              type: schType.trim() || (isAr ? 'تفوق' : 'Merit'),
+              discountPercent: schDiscount ? Number(schDiscount) : undefined,
+              minRequiredGrade: schMinGrade ? Number(schMinGrade) : undefined,
+              requestedTrack: schRequestedTrack.trim() || undefined,
+              notes: schNotes.trim() || undefined,
+            }
+          : null;
+
       await apiFetch(`/school-admin/students/${student.id}`, {
         method: 'PATCH',
         schoolId,
         body: JSON.stringify({
           fullName,
-          classroomId: studentStatus === 'ACTIVE' ? classroomId || null : null,
+          classroomId:
+            studentStatus === 'ACTIVE' ||
+            studentStatus === 'REPEATING' ||
+            studentStatus === 'SUPPLEMENTARY'
+              ? classroomId || null
+              : null,
           status: studentStatus,
+          enrollmentNumber: studentPolicy.enableEnrollmentNumber
+            ? enrollmentNumber.trim() || null
+            : undefined,
+          genderTrack: studentPolicy.enableGenderTrack ? genderTrack : undefined,
+          studyMode: studentPolicy.enableHomeschoolMode ? studyMode : undefined,
+          enrollmentType: studentPolicy.enableEnrollmentType ? enrollmentType : undefined,
+          seatBookedPaid: studentPolicy.requireBookingPayment ? seatBookedPaid : undefined,
+          scholarshipJson: studentPolicy.enableScholarships ? scholarshipPayload : undefined,
           birthDate: birthDate.trim() || null,
           district: district.trim() || null,
           address: address.trim() || null,
@@ -622,6 +852,35 @@ export function StudentDetailDrawer({
               ))
             )}
           </Surface>
+          {studentPolicy.enableScholarships && hasScholarship && (
+            <Surface className="p-3 space-y-1.5 border border-academic-border bg-academic-bg/40">
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="font-semibold text-academic-text">
+                  {isAr ? `حالة المنحة: ${schName || schType}` : `Scholarship: ${schName || schType}`}
+                </span>
+                {schMinGrade && gradeAveragePct !== null ? (
+                  <Badge tone={gradeAveragePct >= Number(schMinGrade) ? 'primary' : 'accent'}>
+                    {gradeAveragePct >= Number(schMinGrade)
+                      ? isAr
+                        ? `مستوفي (${gradeAveragePct}% ≥ ${schMinGrade}%)`
+                        : `Eligible (${gradeAveragePct}% ≥ ${schMinGrade}%)`
+                      : isAr
+                        ? `أقل من الحد (${gradeAveragePct}% < ${schMinGrade}%)`
+                        : `Below min (${gradeAveragePct}% < ${schMinGrade}%)`}
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">
+                    {isAr ? `معدل: ${gradeAveragePct ?? '—'}%` : `Avg: ${gradeAveragePct ?? '—'}%`}
+                  </Badge>
+                )}
+              </div>
+              {schRequestedTrack && (
+                <p className="text-[11px] text-academic-muted">
+                  {isAr ? 'التخصص/المسار المطلوب:' : 'Requested track:'} {schRequestedTrack}
+                </p>
+              )}
+            </Surface>
+          )}
         </div>
       )}
 
@@ -661,6 +920,172 @@ export function StudentDetailDrawer({
               ))
             )}
           </Surface>
+
+          {studentPolicy.enableCustomInstallments && (
+            <Surface className="p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-[12px] font-semibold text-academic-text">
+                  {isAr ? 'إنشاء أقساط مخصصة' : 'Custom Installments'}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setInstRows((prev) => [
+                      ...prev,
+                      {
+                        title: isAr ? `القسط ${prev.length + 1}` : `Installment ${prev.length + 1}`,
+                        amount: '',
+                        dueDate: '',
+                      },
+                    ])
+                  }
+                >
+                  {isAr ? '+ إضافة قسط' : '+ Add row'}
+                </Button>
+              </div>
+              <form onSubmit={handleCreateInstallments} className="space-y-2">
+                {instRows.map((row, idx) => (
+                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <Input
+                      placeholder={isAr ? 'عنوان القسط' : 'Title'}
+                      value={row.title}
+                      onChange={(e) =>
+                        setInstRows((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item)),
+                        )
+                      }
+                    />
+                    <Input
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      placeholder={isAr ? 'المبلغ' : 'Amount'}
+                      value={row.amount}
+                      onChange={(e) =>
+                        setInstRows((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, amount: e.target.value } : item)),
+                        )
+                      }
+                    />
+                    <Input
+                      type="date"
+                      value={row.dueDate}
+                      onChange={(e) =>
+                        setInstRows((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, dueDate: e.target.value } : item)),
+                        )
+                      }
+                    />
+                  </div>
+                ))}
+                <Button type="submit" size="sm" disabled={savingInstallments}>
+                  {savingInstallments
+                    ? isAr
+                      ? 'جاري الحفظ...'
+                      : 'Saving...'
+                    : isAr
+                      ? 'اعتماد الأقساط المخصصة'
+                      : 'Create Installments'}
+                </Button>
+              </form>
+            </Surface>
+          )}
+
+          {studentPolicy.enableExitPledges && (
+            <Surface className="p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[12px] font-semibold text-academic-text">
+                  {isAr
+                    ? `التعهدات عند الخروج (${pledges.length})`
+                    : `Exit Pledges (${pledges.length})`}
+                </p>
+                <Button type="button" size="sm" variant="secondary" onClick={handleCheckPledgeAlerts}>
+                  {isAr ? 'إرسال تنبيهات التعهدات القريبة' : 'Trigger Due Alerts'}
+                </Button>
+              </div>
+              {pledges.length > 0 && (
+                <div className="divide-y divide-academic-border border border-academic-border rounded-lg">
+                  {pledges.map((p) => (
+                    <div key={p.id} className="p-2.5 flex items-center justify-between gap-2 text-[12px]">
+                      <div>
+                        <p className="font-semibold">
+                          {p.remainingAmount} — {isAr ? 'الاستحقاق:' : 'Due:'}{' '}
+                          {String(p.dueDate).slice(0, 10)}
+                        </p>
+                        <p className="text-[11px] text-academic-muted">
+                          {p.signedByName ? `${isAr ? 'الموقّع (في الواقع):' : 'Signed by:'} ${p.signedByName}` : ''}
+                          {p.pledgeNotes ? ` • ${p.pledgeNotes}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          tone={
+                            p.status === 'FULFILLED'
+                              ? 'primary'
+                              : p.status === 'OVERDUE'
+                                ? 'accent'
+                                : 'neutral'
+                          }
+                        >
+                          {p.status}
+                        </Badge>
+                        {p.status !== 'FULFILLED' && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleFulfillPledge(p.id)}
+                          >
+                            {isAr ? 'تم السداد' : 'Fulfill'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <form onSubmit={handleCreatePledge} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <Input
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  required
+                  placeholder={isAr ? 'المبلغ المتبقي في التعهد' : 'Remaining amount'}
+                  value={pledgeAmount}
+                  onChange={(e) => setPledgeAmount(e.target.value)}
+                />
+                <Input
+                  type="date"
+                  required
+                  value={pledgeDueDate}
+                  onChange={(e) => setPledgeDueDate(e.target.value)}
+                />
+                <Input
+                  placeholder={isAr ? 'اسم الموقّع (في الواقع)' : 'Signed by (physical pledge)'}
+                  value={pledgeSigner}
+                  onChange={(e) => setPledgeSigner(e.target.value)}
+                />
+                <Input
+                  placeholder={isAr ? 'ملاحظات التعهد' : 'Pledge notes'}
+                  value={pledgeNotes}
+                  onChange={(e) => setPledgeNotes(e.target.value)}
+                />
+                <div className="sm:col-span-2">
+                  <Button type="submit" size="sm" disabled={savingPledge}>
+                    {savingPledge
+                      ? isAr
+                        ? 'جاري التسجيل...'
+                        : 'Saving...'
+                      : isAr
+                        ? 'تسجيل تعهد خروج جديد'
+                        : 'Record Exit Pledge'}
+                  </Button>
+                </div>
+              </form>
+            </Surface>
+          )}
         </div>
       )}
 
@@ -698,14 +1123,86 @@ export function StudentDetailDrawer({
                 <Select
                   value={studentStatus}
                   onChange={(e) =>
-                    setStudentStatus(e.target.value as 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED')
+                    setStudentStatus(e.target.value as ExtendedStudentStatus)
                   }
                 >
                   <option value="ACTIVE">{isAr ? 'نشط (يدرس)' : 'Active'}</option>
+                  <option value="ON_HOLD">{isAr ? 'متوقف / معلق' : 'On Hold'}</option>
+                  <option value="REPEATING">{isAr ? 'باقي للإعادة' : 'Repeating'}</option>
+                  <option value="SUPPLEMENTARY">{isAr ? 'راسب / ملحق' : 'Supplementary'}</option>
+                  <option value="TRANSFERRED">{isAr ? 'منقول' : 'Transferred'}</option>
+                  <option value="WITHDRAWN">{isAr ? 'منسحب / مختفي' : 'Withdrawn'}</option>
                   <option value="GRADUATED">{isAr ? 'متخرج' : 'Graduated'}</option>
-                  <option value="TRANSFERRED">{isAr ? 'منقول / منسحب' : 'Transferred'}</option>
                 </Select>
               </div>
+              {studentPolicy.enableEnrollmentNumber && (
+                <div>
+                  <label className="block text-[12px] font-medium mb-1">
+                    {isAr ? 'رقم القيد' : 'Enrollment Number'}
+                  </label>
+                  <Input
+                    value={enrollmentNumber}
+                    onChange={(e) => setEnrollmentNumber(e.target.value)}
+                  />
+                </div>
+              )}
+              {studentPolicy.enableGenderTrack && (
+                <div>
+                  <label className="block text-[12px] font-medium mb-1">
+                    {isAr ? 'المسار (بنين / بنات)' : 'Gender Track'}
+                  </label>
+                  <Select
+                    value={genderTrack}
+                    onChange={(e) => setGenderTrack(e.target.value as GenderTrack)}
+                  >
+                    <option value="BOYS">{isAr ? 'بنين' : 'Boys'}</option>
+                    <option value="GIRLS">{isAr ? 'بنات' : 'Girls'}</option>
+                  </Select>
+                </div>
+              )}
+              {studentPolicy.enableHomeschoolMode && (
+                <div>
+                  <label className="block text-[12px] font-medium mb-1">
+                    {isAr ? 'نظام الدراسة' : 'Study Mode'}
+                  </label>
+                  <Select
+                    value={studyMode}
+                    onChange={(e) => setStudyMode(e.target.value as StudyMode)}
+                  >
+                    <option value="REGULAR">{isAr ? 'منتظم' : 'Regular'}</option>
+                    <option value="HOMESCHOOL">{isAr ? 'منازلي (من المنزل)' : 'Homeschool'}</option>
+                  </Select>
+                </div>
+              )}
+              {studentPolicy.enableEnrollmentType && (
+                <div>
+                  <label className="block text-[12px] font-medium mb-1">
+                    {isAr ? 'نوع القيد' : 'Enrollment Type'}
+                  </label>
+                  <Select
+                    value={enrollmentType}
+                    onChange={(e) => setEnrollmentType(e.target.value as EnrollmentType)}
+                  >
+                    <option value="NEW">{isAr ? 'مستجد' : 'New'}</option>
+                    <option value="TRANSFERRED">{isAr ? 'منقول' : 'Transferred'}</option>
+                    <option value="REPEATING">{isAr ? 'معيد' : 'Repeating'}</option>
+                  </Select>
+                </div>
+              )}
+              {studentPolicy.requireBookingPayment && (
+                <div className="sm:col-span-2 flex items-center gap-2 pt-1">
+                  <input
+                    id="detail-seat-paid"
+                    type="checkbox"
+                    checked={seatBookedPaid}
+                    onChange={(e) => setSeatBookedPaid(e.target.checked)}
+                    className="h-4 w-4 rounded border-academic-border"
+                  />
+                  <label htmlFor="detail-seat-paid" className="text-[12px] font-medium">
+                    {isAr ? 'تم دفع رسوم الحجز / تثبيت المقعد' : 'Seat booking payment completed'}
+                  </label>
+                </div>
+              )}
               {birthCfg.isVisible && (
                 <div>
                   <label className="block text-[12px] font-medium mb-1">
@@ -774,6 +1271,59 @@ export function StudentDetailDrawer({
                 </div>
               )}
             </div>
+            {studentPolicy.enableScholarships && (
+              <div className="rounded-xl border border-academic-border p-3 space-y-2.5 bg-academic-bg/40">
+                <label className="flex items-center gap-2 text-[12px] font-semibold text-academic-text cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hasScholarship}
+                    onChange={(e) => setHasScholarship(e.target.checked)}
+                    className="h-4 w-4 rounded border-academic-border"
+                  />
+                  <span>{isAr ? 'طالب منحة دراسية' : 'Scholarship Student'}</span>
+                </label>
+                {hasScholarship && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <Input
+                      placeholder={isAr ? 'اسم المنحة' : 'Scholarship name'}
+                      value={schName}
+                      onChange={(e) => setSchName(e.target.value)}
+                    />
+                    <Input
+                      placeholder={isAr ? 'نوع المنحة (تفوق / أيتام / ...)' : 'Type'}
+                      value={schType}
+                      onChange={(e) => setSchType(e.target.value)}
+                    />
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      placeholder={isAr ? 'نسبة الخصم %' : 'Discount %'}
+                      value={schDiscount}
+                      onChange={(e) => setSchDiscount(e.target.value)}
+                    />
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      placeholder={isAr ? 'الحد الأدنى للمعدل %' : 'Min required grade %'}
+                      value={schMinGrade}
+                      onChange={(e) => setSchMinGrade(e.target.value)}
+                    />
+                    <Input
+                      placeholder={isAr ? 'التخصص أو المسار المطلوب' : 'Requested track'}
+                      value={schRequestedTrack}
+                      onChange={(e) => setSchRequestedTrack(e.target.value)}
+                    />
+                    <Input
+                      placeholder={isAr ? 'ملاحظات المنحة' : 'Notes'}
+                      value={schNotes}
+                      onChange={(e) => setSchNotes(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
             <DynamicFieldsForm
               definitions={customFieldDefs}
               values={customFields}
