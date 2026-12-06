@@ -124,7 +124,7 @@ async function main() {
     });
   }
 
-  // 3. Super Admin
+  // 3. Super Admin & Ministry of Education Officer
   const superAdminHash = await bcrypt.hash('admin123456', 10);
   await prisma.user.create({
     data: {
@@ -132,6 +132,26 @@ async function main() {
       passwordHash: superAdminHash,
       fullName: 'مالك المنصة (Super Admin)',
       isSuperAdmin: true,
+    },
+  });
+
+  const ministryHash = await bcrypt.hash('ministry123456', 10);
+  await prisma.user.create({
+    data: {
+      username: 'ministry_officer',
+      passwordHash: ministryHash,
+      fullName: 'مفتش وزارة التربية والتعليم',
+      isSuperAdmin: false,
+      isMinistryAdmin: true,
+      ministryTitle: 'وزارة التربية والتعليم',
+      ministryPermissions: {
+        canViewSchoolsStats: true,
+        canSearchAllStudents: true,
+        canViewAcademicRecords: true,
+        canViewAttendance: true,
+        canViewFinanceSummary: true,
+        canExportReports: true,
+      },
     },
   });
 

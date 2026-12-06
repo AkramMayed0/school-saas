@@ -8,7 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { SchoolRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ROLES_KEY, SUPER_ADMIN_KEY } from '../decorators/roles.decorator';
+import { MINISTRY_KEY, ROLES_KEY, SUPER_ADMIN_KEY } from '../decorators/roles.decorator';
 
 /**
  * Enforces Super Admin and per-school RBAC roles using SchoolMembership.
@@ -27,6 +27,11 @@ export class RolesGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
 
+    const isMinistryOnly = this.reflector.getAllAndOverride<boolean>(
+      MINISTRY_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
     const requiredRoles = this.reflector.getAllAndOverride<SchoolRole[]>(
       ROLES_KEY,
       [context.getHandler(), context.getClass()],
@@ -42,6 +47,13 @@ export class RolesGuard implements CanActivate {
     if (isSuperAdminOnly) {
       if (!user.isSuperAdmin) {
         throw new ForbiddenException('Super Admin access required');
+      }
+      return true;
+    }
+
+    if (isMinistryOnly) {
+      if (!user.isMinistryAdmin && !user.isSuperAdmin) {
+        throw new ForbiddenException('Ministry of Education access required');
       }
       return true;
     }

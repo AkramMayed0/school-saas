@@ -1,10 +1,13 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import { MinistryPermissions } from '@school-saas/shared';
 
 export interface AuthUserPayload {
   userId: string;
   username: string;
   fullName: string;
   isSuperAdmin: boolean;
+  isMinistryAdmin: boolean;
+  ministryPermissions?: MinistryPermissions;
   mustChangePassword?: boolean;
 }
 

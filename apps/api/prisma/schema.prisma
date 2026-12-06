@@ -110,6 +110,9 @@ model User {
   initialPassword    String?
   fullName           String
   isSuperAdmin       Boolean  @default(false)
+  isMinistryAdmin    Boolean  @default(false)
+  ministryTitle      String?
+  ministryPermissions Json?
   isActive           Boolean  @default(true)
   mustChangePassword Boolean  @default(false)
   tokenVersion       Int      @default(0)
