@@ -6,6 +6,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import {
+  computeSubjectCumulativeSummary,
+  DEFAULT_GRADING_CONFIG,
+  SchoolGradingConfig,
+} from '@school-saas/shared';
 import { appFetch } from '../api';
 import { ThemeColors, useAppTheme } from '../theme';
 
@@ -59,6 +64,7 @@ export function AcademicScreen({
   isStudent,
   homeworks,
   grades,
+  gradingConfig = DEFAULT_GRADING_CONFIG,
   timetable,
   onRefresh,
 }: {
@@ -68,6 +74,7 @@ export function AcademicScreen({
   isStudent: boolean;
   homeworks: AppHomeworkItem[];
   grades: AppGradeItem[];
+  gradingConfig?: SchoolGradingConfig;
   timetable: AppTimetableSlot[];
   onRefresh: () => void;
 }) {
@@ -80,12 +87,26 @@ export function AcademicScreen({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const subjectSummaries = useMemo(() => {
+    const bySubject = new Map<string, AppGradeItem[]>();
+    for (const g of grades) {
+      const list = bySubject.get(g.subjectName) ?? [];
+      list.push(g);
+      bySubject.set(g.subjectName, list);
+    }
+    return Array.from(bySubject.entries()).map(([subjectName, list]) => ({
+      subjectName,
+      summary: computeSubjectCumulativeSummary(list, gradingConfig),
+    }));
+  }, [grades, gradingConfig]);
+
   const gradeAverage = useMemo(() => {
-    if (grades.length === 0) return 0;
-    const totalScore = grades.reduce((s, g) => s + Number(g.score), 0);
-    const totalMax = grades.reduce((s, g) => s + Number(g.maxScore || 0), 0);
-    return totalMax > 0 ? Math.round((totalScore / totalMax) * 100) : 0;
-  }, [grades]);
+    const finals = subjectSummaries
+      .map((s) => s.summary.finalCumulative)
+      .filter((v): v is number => v !== null);
+    if (finals.length === 0) return 0;
+    return Math.round((finals.reduce((s, v) => s + v, 0) / finals.length) * 10) / 10;
+  }, [subjectSummaries]);
 
   const daySlots = useMemo(() => {
     return timetable
@@ -238,27 +259,45 @@ export function AcademicScreen({
             </View>
           )}
 
-          {grades.length === 0 ? (
+          {subjectSummaries.length === 0 ? (
             <Text style={sharedStyles.emptyText}>لا توجد درجات مسجلة بعد.</Text>
           ) : (
-            grades.map((g) => {
-              const pct = Math.round(
-                (Number(g.score) / Number(g.maxScore || 1)) * 100,
-              );
-              return (
-                <View key={g.id} style={styles.gradeRow}>
+            subjectSummaries.map(({ subjectName, summary }) => (
+              <View key={subjectName} style={sharedStyles.card}>
+                <View style={styles.subjectHeader}>
                   <View style={styles.pctPill}>
-                    <Text style={styles.pctText}>{pct}%</Text>
-                  </View>
-                  <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                    <Text style={sharedStyles.cardTitle}>{g.subjectName}</Text>
-                    <Text style={sharedStyles.cardSub}>
-                      {g.term} · {g.score} / {g.maxScore}
+                    <Text style={styles.pctText}>
+                      {summary.finalCumulative !== null
+                        ? `${summary.finalCumulative}% · ${summary.labelAr}`
+                        : 'قيد الرصد'}
                     </Text>
                   </View>
+                  <Text style={sharedStyles.cardTitle}>{subjectName}</Text>
                 </View>
-              );
-            })
+
+                <View style={styles.cumulativeRow}>
+                  <Text style={styles.cumulativeChip}>
+                    محصلة النصفي:{' '}
+                    {summary.term1Cumulative !== null ? `${summary.term1Cumulative}%` : '—'}
+                  </Text>
+                  <Text style={styles.cumulativeChip}>
+                    المحصلة النهائية:{' '}
+                    {summary.finalCumulative !== null ? `${summary.finalCumulative}%` : '—'}
+                  </Text>
+                </View>
+
+                <View style={styles.periodGrid}>
+                  {summary.periods.map((pr) => (
+                    <View key={pr.periodId} style={styles.periodCell}>
+                      <Text style={styles.periodLabel}>{pr.labelAr}</Text>
+                      <Text style={styles.periodScore}>
+                        {pr.rawScore !== null ? `${pr.rawScore}/${pr.maxScore}` : '—'}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ))
           )}
         </View>
       )}
@@ -451,6 +490,55 @@ function createStyles(COLORS: ThemeColors) {
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.primary,
+  },
+  subjectHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 8,
+  },
+  cumulativeRow: {
+    flexDirection: 'row-reverse',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 10,
+  },
+  cumulativeChip: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primary,
+    backgroundColor: COLORS.selected,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  periodGrid: {
+    flexDirection: 'row-reverse',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  periodCell: {
+    width: '48%',
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  periodLabel: {
+    fontSize: 11,
+    color: COLORS.muted,
+    flexShrink: 1,
+  },
+  periodScore: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.text,
   },
   dayRow: {
     flexDirection: 'row-reverse',

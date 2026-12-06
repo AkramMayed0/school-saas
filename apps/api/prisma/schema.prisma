@@ -40,9 +40,10 @@ model School {
   name      String
   slug      String   @unique
   code      String   @unique // Short code used for student/school identification
-  logoUrl   String?
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
+  logoUrl       String?
+  isActive      Boolean  @default(true)
+  gradingConfig Json?
+  createdAt     DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   modules            SchoolModule[]

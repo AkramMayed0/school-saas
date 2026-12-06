@@ -6,13 +6,17 @@ import {
   ArrowUpRight,
   Bus,
   Download,
+  IdCard,
+  ImagePlus,
   MapPin,
   Pencil,
   Phone,
   Plus,
   Search,
   Trash2,
+  UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { exportToCsv } from '@/lib/csv';
@@ -45,18 +49,35 @@ interface BusAssignmentItem {
   };
 }
 
+interface BusCustomFields {
+  driverPhone?: string;
+  driverNationalId?: string;
+  driverIdCardImage?: string;
+  notes?: string;
+}
+
 interface BusItem {
   id: string;
   plateNumber: string;
   routeName: string;
   driverName: string;
+  supervisorUserId?: string | null;
+  supervisorName?: string | null;
+  customFields?: BusCustomFields | null;
   _count: { assignments: number; tripEvents?: number };
   assignments: BusAssignmentItem[];
+}
+
+interface StaffOption {
+  id: string;
+  user: { id: string; fullName: string };
+  roles: { role: string }[];
 }
 
 export function TransportPanel({
   schoolId,
   students = [],
+  staff = [],
   locale,
 }: {
   schoolId: string;
@@ -67,6 +88,7 @@ export function TransportPanel({
     user: { fullName: string };
     classroom?: { name: string; grade: { name: string } } | null;
   }[];
+  staff?: StaffOption[];
   locale: Locale;
 }) {
   const isAr = locale === 'ar';
@@ -81,7 +103,18 @@ export function TransportPanel({
   const [plateNumber, setPlateNumber] = useState('');
   const [routeName, setRouteName] = useState('');
   const [driverName, setDriverName] = useState('');
+  const [driverPhone, setDriverPhone] = useState('');
+  const [driverNationalId, setDriverNationalId] = useState('');
+  const [driverIdCardImage, setDriverIdCardImage] = useState('');
+  const [busNotes, setBusNotes] = useState('');
+  const [supervisorUserId, setSupervisorUserId] = useState('');
   const [savingBus, setSavingBus] = useState(false);
+
+  // Driver ID Card Preview Modal
+  const [previewIdCard, setPreviewIdCard] = useState<{
+    driverName: string;
+    imageUrl: string;
+  } | null>(null);
 
   // Passengers & Trip Events Modal
   const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
@@ -151,6 +184,11 @@ export function TransportPanel({
     setPlateNumber('');
     setRouteName('');
     setDriverName('');
+    setDriverPhone('');
+    setDriverNationalId('');
+    setDriverIdCardImage('');
+    setBusNotes('');
+    setSupervisorUserId('');
     setBusModalOpen(true);
   }
 
@@ -159,25 +197,74 @@ export function TransportPanel({
     setPlateNumber(bus.plateNumber);
     setRouteName(bus.routeName);
     setDriverName(bus.driverName);
+    setDriverPhone(bus.customFields?.driverPhone ?? '');
+    setDriverNationalId(bus.customFields?.driverNationalId ?? '');
+    setDriverIdCardImage(bus.customFields?.driverIdCardImage ?? '');
+    setBusNotes(bus.customFields?.notes ?? '');
+    setSupervisorUserId(bus.supervisorUserId ?? '');
     setBusModalOpen(true);
+  }
+
+  function handleIdCardFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error(
+        isAr
+          ? 'حجم صورة الهوية يجب أن لا يتجاوز 2 ميجابايت'
+          : 'ID card image must be under 2 MB',
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDriverIdCardImage(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
   }
 
   async function submitBusForm(e: React.FormEvent) {
     e.preventDefault();
     setSavingBus(true);
+    const customFields: BusCustomFields = {
+      ...(driverPhone.trim() ? { driverPhone: driverPhone.trim() } : {}),
+      ...(driverNationalId.trim()
+        ? { driverNationalId: driverNationalId.trim() }
+        : {}),
+      ...(driverIdCardImage ? { driverIdCardImage } : {}),
+      ...(busNotes.trim() ? { notes: busNotes.trim() } : {}),
+    };
     try {
       if (editingBus) {
         await apiFetch(`/transport/buses/${editingBus.id}`, {
           method: 'PATCH',
           schoolId,
-          body: JSON.stringify({ plateNumber, routeName, driverName }),
+          body: JSON.stringify({
+            plateNumber,
+            routeName,
+            driverName,
+            supervisorUserId: supervisorUserId || null,
+            customFields: Object.keys(customFields).length > 0 ? customFields : null,
+          }),
         });
-        toast.success(isAr ? 'تم تعديل بيانات الحافلة' : 'Bus updated');
+        toast.success(
+          isAr
+            ? 'تم تحديث بيانات الحافلة والسائق دون التأثير على الطلاب'
+            : 'Bus and driver updated (students preserved)',
+        );
       } else {
         await apiFetch('/transport/buses', {
           method: 'POST',
           schoolId,
-          body: JSON.stringify({ plateNumber, routeName, driverName }),
+          body: JSON.stringify({
+            plateNumber,
+            routeName,
+            driverName,
+            ...(supervisorUserId ? { supervisorUserId } : {}),
+            ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
+          }),
         });
         toast.success(isAr ? 'تمت إضافة الحافلة بنجاح' : 'Bus added');
       }
@@ -391,22 +478,63 @@ export function TransportPanel({
                   <p className="text-[12px] text-academic-muted">
                     {isAr ? 'السائق:' : 'Driver:'}{' '}
                     <span className="font-medium text-academic-text">{bus.driverName}</span>
+                    {bus.customFields?.driverPhone && (
+                      <span className="ms-2 font-mono text-[11px]">
+                        · {bus.customFields.driverPhone}
+                      </span>
+                    )}
                   </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {bus.supervisorName && (
+                      <Badge tone="primary">
+                        <UserCheck className="w-3 h-3 me-1 inline" strokeWidth={1.75} />
+                        {isAr ? `المشرف: ${bus.supervisorName}` : `Sup: ${bus.supervisorName}`}
+                      </Badge>
+                    )}
+                    {bus.customFields?.driverNationalId && (
+                      <Badge tone="neutral">
+                        {isAr
+                          ? `هوية: ${bus.customFields.driverNationalId}`
+                          : `ID: ${bus.customFields.driverNationalId}`}
+                      </Badge>
+                    )}
+                    {bus.customFields?.driverIdCardImage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewIdCard({
+                            driverName: bus.driverName,
+                            imageUrl: bus.customFields!.driverIdCardImage!,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border border-academic-border bg-academic-bg text-[11px] font-medium text-academic-primary hover:bg-academic-selected transition-colors"
+                      >
+                        <IdCard className="w-3 h-3" strokeWidth={1.75} />
+                        <span>{isAr ? 'صورة الهوية' : 'ID Card'}</span>
+                      </button>
+                    )}
+                  </div>
+                  {bus.customFields?.notes && (
+                    <p className="text-[11px] text-academic-muted line-clamp-1">
+                      {bus.customFields.notes}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => openEditBus(bus)}
-                    className="p-1.5 rounded-[4px] text-academic-muted hover:text-academic-primary hover:bg-academic-selected transition-colors"
-                    title={isAr ? 'تعديل' : 'Edit'}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] text-[11px] font-medium text-academic-muted hover:text-academic-primary hover:bg-academic-selected transition-colors"
+                    title={isAr ? 'تعديل / تغيير السائق' : 'Edit / Change Driver'}
                   >
                     <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>{isAr ? 'تغيير السائق' : 'Edit'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => removeBus(bus.id)}
-                    className="p-1.5 rounded-[4px] text-academic-muted hover:text-red-600 hover:bg-red-50 transition-colors"
+                    className="p-1.5 rounded-[4px] text-academic-muted hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
                     title={isAr ? 'حذف' : 'Delete'}
                   >
                     <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -486,6 +614,111 @@ export function TransportPanel({
               />
             </div>
           </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                {isAr ? 'جوال السائق (اختياري)' : 'Driver Phone'}
+              </label>
+              <Input
+                placeholder="05xxxxxxxx"
+                value={driverPhone}
+                onChange={(e) => setDriverPhone(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                {isAr ? 'رقم الهوية / الرخصة' : 'National ID / License'}
+              </label>
+              <Input
+                placeholder={isAr ? '10xxxxxxxx' : 'ID / License No.'}
+                value={driverNationalId}
+                onChange={(e) => setDriverNationalId(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[12px] font-medium mb-1">
+              {isAr
+                ? 'المشرف / المعلم المسؤول عن الحافلة (اختياري)'
+                : 'Bus Supervisor / Teacher (optional)'}
+            </label>
+            <Select
+              value={supervisorUserId}
+              onChange={(e) => setSupervisorUserId(e.target.value)}
+            >
+              <option value="">
+                {isAr ? '— بدون مشرف —' : '— No supervisor —'}
+              </option>
+              {staff.map((m) => {
+                const roleNames = m.roles.map((r) => r.role).join(', ');
+                return (
+                  <option key={m.user.id} value={m.user.id}>
+                    {m.user.fullName} ({roleNames})
+                  </option>
+                );
+              })}
+            </Select>
+          </div>
+
+          <div>
+            <label className="block text-[12px] font-medium mb-1">
+              {isAr ? 'صورة الهوية الشخصية للسائق' : 'Driver Personal ID Card Image'}
+            </label>
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] border border-academic-border bg-academic-bg text-[12px] font-medium text-academic-text hover:bg-academic-selected cursor-pointer transition-colors">
+                <ImagePlus className="w-3.5 h-3.5 text-academic-primary" strokeWidth={1.75} />
+                <span>
+                  {driverIdCardImage
+                    ? isAr
+                      ? 'تغيير صورة الهوية'
+                      : 'Change ID Image'
+                    : isAr
+                      ? 'رفع صورة الهوية'
+                      : 'Upload ID Image'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleIdCardFileChange}
+                  className="hidden"
+                />
+              </label>
+              {driverIdCardImage && (
+                <button
+                  type="button"
+                  onClick={() => setDriverIdCardImage('')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] text-[11px] text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                >
+                  <X className="w-3 h-3" strokeWidth={1.75} />
+                  <span>{isAr ? 'إزالة' : 'Remove'}</span>
+                </button>
+              )}
+            </div>
+            {driverIdCardImage && (
+              <div className="mt-2 rounded-[6px] border border-academic-border overflow-hidden bg-academic-bg p-1.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={driverIdCardImage}
+                  alt={isAr ? 'صورة الهوية الشخصية' : 'Driver ID Card'}
+                  className="max-h-36 w-full object-contain rounded-[4px]"
+                />
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-[12px] font-medium mb-1">
+              {isAr ? 'ملاحظات إضافية (اختياري)' : 'Additional Notes (optional)'}
+            </label>
+            <Input
+              placeholder={isAr ? 'مثال: نقطة التجمع، وقت الانطلاق...' : 'Notes...'}
+              value={busNotes}
+              onChange={(e) => setBusNotes(e.target.value)}
+            />
+          </div>
+
           <Button type="submit" size="sm" disabled={savingBus} className="w-full">
             {savingBus
               ? isAr
@@ -516,6 +749,29 @@ export function TransportPanel({
       >
         {selectedBus && (
           <div className="space-y-4">
+            <div className="p-2.5 rounded-[4px] border border-academic-border bg-academic-surface flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <div className="space-y-0.5">
+                <p className="text-academic-text">
+                  <span className="text-academic-muted">{isAr ? 'السائق:' : 'Driver:'}</span>{' '}
+                  <span className="font-semibold">{selectedBus.driverName}</span>
+                  {selectedBus.supervisorName && (
+                    <span className="ms-2 text-academic-primary">
+                      · {isAr ? `المشرف: ${selectedBus.supervisorName}` : `Sup: ${selectedBus.supervisorName}`}
+                    </span>
+                  )}
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => openEditBus(selectedBus)}
+              >
+                <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                <span>{isAr ? 'تغيير السائق / المشرف' : 'Change Driver / Supervisor'}</span>
+              </Button>
+            </div>
+
             {/* Assign Student Form */}
             <form
               onSubmit={handleAssignStudent}
@@ -645,6 +901,30 @@ export function TransportPanel({
                 </div>
               )}
             </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Driver ID Card Preview Modal */}
+      <Modal
+        open={Boolean(previewIdCard)}
+        title={
+          previewIdCard
+            ? isAr
+              ? `الهوية الشخصية — ${previewIdCard.driverName}`
+              : `ID Card — ${previewIdCard.driverName}`
+            : ''
+        }
+        onClose={() => setPreviewIdCard(null)}
+      >
+        {previewIdCard && (
+          <div className="rounded-[6px] border border-academic-border overflow-hidden bg-academic-bg p-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewIdCard.imageUrl}
+              alt={previewIdCard.driverName}
+              className="max-h-[70vh] w-full object-contain rounded-[4px]"
+            />
           </div>
         )}
       </Modal>

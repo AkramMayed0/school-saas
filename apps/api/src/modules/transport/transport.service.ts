@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { SchoolRole } from '@prisma/client';
+import { Prisma, SchoolRole } from '@prisma/client';
 import { AccessScopeService } from '../../core/access-scope/access-scope.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -50,11 +50,34 @@ export class TransportService {
       orderBy: { id: 'desc' },
     });
 
+    const supervisorIds = Array.from(
+      new Set(
+        buses
+          .map((b) => b.supervisorUserId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const supervisors =
+      supervisorIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: supervisorIds } },
+            select: { id: true, fullName: true },
+          })
+        : [];
+    const supervisorMap = new Map(supervisors.map((u) => [u.id, u.fullName]));
+
+    const enriched = buses.map((bus) => ({
+      ...bus,
+      supervisorName: bus.supervisorUserId
+        ? (supervisorMap.get(bus.supervisorUserId) ?? null)
+        : null,
+    }));
+
     if (isStaff || !allowedStudentIds) {
-      return buses;
+      return enriched;
     }
 
-    return buses.map((bus) => ({
+    return enriched.map((bus) => ({
       ...bus,
       assignments: bus.assignments.filter((assignment) =>
         allowedStudentIds.has(assignment.studentProfileId),
@@ -69,7 +92,10 @@ export class TransportService {
         plateNumber: dto.plateNumber.trim(),
         routeName: dto.routeName.trim(),
         driverName: dto.driverName.trim(),
-        supervisorUserId: dto.supervisorUserId ?? null,
+        supervisorUserId: dto.supervisorUserId || null,
+        ...(dto.customFields !== undefined
+          ? { customFields: dto.customFields as Prisma.InputJsonValue }
+          : {}),
       },
     });
   }
@@ -85,7 +111,17 @@ export class TransportService {
         ...(dto.plateNumber !== undefined ? { plateNumber: dto.plateNumber.trim() } : {}),
         ...(dto.routeName !== undefined ? { routeName: dto.routeName.trim() } : {}),
         ...(dto.driverName !== undefined ? { driverName: dto.driverName.trim() } : {}),
-        ...(dto.supervisorUserId !== undefined ? { supervisorUserId: dto.supervisorUserId } : {}),
+        ...(dto.supervisorUserId !== undefined
+          ? { supervisorUserId: dto.supervisorUserId || null }
+          : {}),
+        ...(dto.customFields !== undefined
+          ? {
+              customFields:
+                dto.customFields === null
+                  ? Prisma.JsonNull
+                  : (dto.customFields as Prisma.InputJsonValue),
+            }
+          : {}),
       },
     });
   }

@@ -11,8 +11,15 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
+import {
+  computeSubjectCumulativeSummary,
+  DEFAULT_GRADING_CONFIG,
+  GradingPeriodConfig,
+  SchoolGradingConfig,
+} from '@school-saas/shared';
 import { apiFetch } from '@/lib/api';
 import { exportToCsv } from '@/lib/csv';
 import { Locale } from '@/lib/design-tokens';
@@ -70,25 +77,19 @@ interface ExamGradeItem {
 
 const SUBJECT_PRESETS_AR = [
   'الرياضيات',
-  'لغتي',
+  'لغتي العربية',
   'العلوم',
   'اللغة الإنجليزية',
-  'الدراسات الإسلامية',
+  'التربية الإسلامية',
   'الاجتماعيات',
   'الحاسب الآلي',
-];
-
-const TERM_PRESETS_AR = [
-  'الفترة الأولى',
-  'الفترة الثانية',
-  'اختبار نصفي',
-  'اختبار نهائي',
 ];
 
 export function HomeworkPanel({
   schoolId,
   classrooms,
   students = [],
+  canCustomizeGrading = false,
   locale,
 }: {
   schoolId: string;
@@ -99,6 +100,7 @@ export function HomeworkPanel({
     user: { fullName: string };
     classroom?: { id?: string; name: string; grade?: { name: string } } | null;
   }[];
+  canCustomizeGrading?: boolean;
   locale: Locale;
 }) {
   const isAr = locale === 'ar';
@@ -133,11 +135,29 @@ export function HomeworkPanel({
   >({});
   const [gradingSubId, setGradingSubId] = useState<string | null>(null);
 
+  // Grading Config & Teacher Scoping
+  const [gradingConfig, setGradingConfig] = useState<SchoolGradingConfig>(
+    DEFAULT_GRADING_CONFIG,
+  );
+  const [schoolSubjects, setSchoolSubjects] = useState<string[]>([]);
+  const [teacherSubjectsByClassroom, setTeacherSubjectsByClassroom] = useState<
+    Record<string, string[] | null>
+  >({});
+  const [gradeViewMode, setGradeViewMode] = useState<'matrix' | 'records'>('matrix');
+  const [matrixSubject, setMatrixSubject] = useState('');
+  const [configModalOpen, setConfigModalOpen] = useState(false);
+  const [draftConfig, setDraftConfig] = useState<SchoolGradingConfig>(
+    DEFAULT_GRADING_CONFIG,
+  );
+  const [savingConfig, setSavingConfig] = useState(false);
+
   // Bulk Grades Entry State
   const [bulkOpen, setBulkOpen] = useState(false);
   const [subjectName, setSubjectName] = useState(SUBJECT_PRESETS_AR[0]);
-  const [term, setTerm] = useState(TERM_PRESETS_AR[0]);
-  const [maxScore, setMaxScore] = useState('20');
+  const [term, setTerm] = useState(DEFAULT_GRADING_CONFIG.periods[0].labelAr);
+  const [maxScore, setMaxScore] = useState(
+    String(DEFAULT_GRADING_CONFIG.periods[0].maxScore),
+  );
   const [bulkScores, setBulkScores] = useState<Record<string, string>>({});
   const [savingGrades, setSavingGrades] = useState(false);
   const [gradeSearch, setGradeSearch] = useState('');
@@ -167,12 +187,22 @@ export function HomeworkPanel({
     setLoading(true);
     setError('');
     try {
-      const [hwList, gradeList] = await Promise.all([
+      const [hwList, gradeList, cfgRes] = await Promise.all([
         apiFetch<HomeworkItem[]>(`/homework/classroom/${classroomId}`, { schoolId }),
         apiFetch<ExamGradeItem[]>(`/homework/grades/classroom/${classroomId}`, { schoolId }),
+        apiFetch<{
+          config: SchoolGradingConfig;
+          subjects: string[];
+          teacherSubjectsByClassroom: Record<string, string[] | null>;
+        }>('/homework/grading-config', { schoolId }),
       ]);
       setItems(hwList);
       setGrades(gradeList);
+      if (cfgRes?.config) {
+        setGradingConfig(cfgRes.config);
+      }
+      setSchoolSubjects(cfgRes?.subjects ?? []);
+      setTeacherSubjectsByClassroom(cfgRes?.teacherSubjectsByClassroom ?? {});
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load homework and grades');
     } finally {
@@ -228,10 +258,68 @@ export function HomeworkPanel({
   }, [items]);
 
   const distinctSubjects = useMemo(() => {
-    const set = new Set<string>();
+    const allowed = teacherSubjectsByClassroom[classroomId];
+    if (Array.isArray(allowed)) {
+      return allowed;
+    }
+    const set = new Set<string>(schoolSubjects);
     grades.forEach((g) => set.add(g.subjectName));
+    if (set.size === 0) {
+      SUBJECT_PRESETS_AR.forEach((s) => set.add(s));
+    }
     return Array.from(set);
-  }, [grades]);
+  }, [teacherSubjectsByClassroom, classroomId, schoolSubjects, grades]);
+
+  const enabledPeriods = useMemo(
+    () => gradingConfig.periods.filter((p) => p.enabled),
+    [gradingConfig],
+  );
+
+  useEffect(() => {
+    if (distinctSubjects.length > 0) {
+      if (!distinctSubjects.includes(subjectName)) {
+        setSubjectName(distinctSubjects[0]);
+      }
+      if (!matrixSubject || !distinctSubjects.includes(matrixSubject)) {
+        setMatrixSubject(distinctSubjects[0]);
+      }
+    }
+  }, [distinctSubjects, subjectName, matrixSubject]);
+
+  useEffect(() => {
+    const matched = enabledPeriods.find(
+      (p) => p.labelAr === term || p.labelEn === term,
+    );
+    if (!matched && enabledPeriods[0]) {
+      setTerm(isAr ? enabledPeriods[0].labelAr : enabledPeriods[0].labelEn);
+      setMaxScore(String(enabledPeriods[0].maxScore));
+    }
+  }, [enabledPeriods, term, isAr]);
+
+  const matrixRows = useMemo(() => {
+    const targetSubject = matrixSubject || distinctSubjects[0] || '';
+    const q = gradeSearch.trim().toLowerCase();
+    return classStudents
+      .filter((st) =>
+        q ? st.user.fullName.toLowerCase().includes(q) : true,
+      )
+      .map((st) => {
+        const stGrades = grades.filter(
+          (g) =>
+            g.studentProfile.id === st.id &&
+            g.subjectName === targetSubject,
+        );
+        const summary = computeSubjectCumulativeSummary(
+          stGrades.map((g) => ({
+            term: g.term,
+            score: Number(g.score),
+            maxScore: Number(g.maxScore),
+          })),
+          gradingConfig,
+        );
+        return { student: st, summary };
+      });
+  }, [classStudents, grades, matrixSubject, distinctSubjects, gradeSearch, gradingConfig]);
 
   const filteredGrades = useMemo(() => {
     return grades.filter((g) => {
@@ -520,11 +608,25 @@ export function HomeworkPanel({
                 type="button"
                 size="sm"
                 onClick={() => setBulkOpen(true)}
-                disabled={classStudents.length === 0}
+                disabled={classStudents.length === 0 || distinctSubjects.length === 0}
               >
                 <ClipboardCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>{isAr ? 'رصد درجات الفصل' : 'Bulk Grade Entry'}</span>
               </Button>
+              {canCustomizeGrading && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setDraftConfig(JSON.parse(JSON.stringify(gradingConfig)));
+                    setConfigModalOpen(true);
+                  }}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>{isAr ? 'تخصيص نظام الدرجات' : 'Customize Grading'}</span>
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -697,38 +799,164 @@ export function HomeworkPanel({
       ) : (
         /* TAB 2: Gradebook */
         <div className="space-y-3">
-          {/* Filter Bar */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative flex-1 min-w-[200px] max-w-xs">
-              <Search
-                className="w-3.5 h-3.5 text-academic-muted absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none"
-                strokeWidth={1.75}
-              />
-              <Input
-                placeholder={isAr ? 'بحث باسم الطالب أو المادة...' : 'Search student or subject...'}
-                value={gradeSearch}
-                onChange={(e) => setGradeSearch(e.target.value)}
-                className="ps-8 h-8 text-[12px]"
-              />
-            </div>
-            {distinctSubjects.length > 0 && (
-              <div className="w-44">
-                <Select
-                  value={subjectFilter}
-                  onChange={(e) => setSubjectFilter(e.target.value)}
-                >
-                  <option value="">{isAr ? 'كل المواد' : 'All Subjects'}</option>
-                  {distinctSubjects.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </Select>
+          {/* Filter & View Switch Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              <div className="relative flex-1 min-w-[180px] max-w-xs">
+                <Search
+                  className="w-3.5 h-3.5 text-academic-muted absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none"
+                  strokeWidth={1.75}
+                />
+                <Input
+                  placeholder={isAr ? 'بحث باسم الطالب أو المادة...' : 'Search student or subject...'}
+                  value={gradeSearch}
+                  onChange={(e) => setGradeSearch(e.target.value)}
+                  className="ps-8 h-8 text-[12px]"
+                />
               </div>
-            )}
+              {gradeViewMode === 'matrix' ? (
+                <div className="w-48">
+                  <Select
+                    value={matrixSubject}
+                    onChange={(e) => setMatrixSubject(e.target.value)}
+                  >
+                    {distinctSubjects.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              ) : (
+                distinctSubjects.length > 0 && (
+                  <div className="w-44">
+                    <Select
+                      value={subjectFilter}
+                      onChange={(e) => setSubjectFilter(e.target.value)}
+                    >
+                      <option value="">{isAr ? 'كل المواد' : 'All Subjects'}</option>
+                      {distinctSubjects.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                )
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 rounded-[4px] border border-academic-border bg-academic-surface p-0.5">
+              <button
+                type="button"
+                onClick={() => setGradeViewMode('matrix')}
+                className={`px-2.5 py-1 rounded-[3px] text-[11px] font-medium transition-colors ${
+                  gradeViewMode === 'matrix'
+                    ? 'bg-academic-selected text-academic-primary'
+                    : 'text-academic-muted hover:text-academic-text'
+                }`}
+              >
+                {isAr ? 'الجدول التراكمي' : 'Cumulative Matrix'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setGradeViewMode('records')}
+                className={`px-2.5 py-1 rounded-[3px] text-[11px] font-medium transition-colors ${
+                  gradeViewMode === 'records'
+                    ? 'bg-academic-selected text-academic-primary'
+                    : 'text-academic-muted hover:text-academic-text'
+                }`}
+              >
+                {isAr ? 'السجل التفصيلي' : 'All Records'}
+              </button>
+            </div>
           </div>
 
-          {filteredGrades.length === 0 ? (
+          {gradeViewMode === 'matrix' ? (
+            distinctSubjects.length === 0 ? (
+              <EmptyState
+                title={isAr ? 'لا توجد مواد مسندة لك في هذا الفصل' : 'No subjects assigned in this classroom'}
+                description={
+                  isAr
+                    ? 'تأكد من إسناد المادة لك في الجدول الدراسي لهذا الفصل.'
+                    : 'Assign a subject to this teacher in the timetable to manage grades.'
+                }
+              />
+            ) : matrixRows.length === 0 ? (
+              <EmptyState
+                title={isAr ? 'لا يوجد طلاب في هذا الفصل' : 'No students in this classroom'}
+                description={isAr ? 'أضف طلاباً للفصل أولاً.' : 'Add students to this classroom first.'}
+              />
+            ) : (
+              <Surface className="overflow-x-auto">
+                <table className="w-full text-[12px] text-start border-collapse">
+                  <thead>
+                    <tr className="border-b border-academic-border bg-academic-bg/60 text-[11px] font-medium text-academic-muted">
+                      <th className="py-2.5 px-3 text-start sticky start-0 bg-academic-surface">
+                        {isAr ? 'الطالب' : 'Student'}
+                      </th>
+                      {enabledPeriods.map((p) => (
+                        <th key={p.id} className="py-2.5 px-2 text-center whitespace-nowrap">
+                          <div>{isAr ? p.labelAr : p.labelEn}</div>
+                          <div className="text-[10px] font-mono opacity-75">
+                            /{p.maxScore} ({p.weight}%)
+                          </div>
+                        </th>
+                      ))}
+                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap bg-academic-selected/40 text-academic-primary">
+                        {isAr ? 'محصلة النصفي' : 'Midterm Total'}
+                      </th>
+                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap bg-academic-selected/70 text-academic-primary">
+                        {isAr ? 'المحصلة النهائية' : 'Final Total'}
+                      </th>
+                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">
+                        {isAr ? 'التقدير' : 'Grade'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-academic-border">
+                    {matrixRows.map(({ student, summary }) => (
+                      <tr key={student.id} className="hover:bg-academic-bg/50">
+                        <td className="py-2 px-3 font-medium whitespace-nowrap sticky start-0 bg-academic-surface">
+                          {student.user.fullName}
+                        </td>
+                        {summary.periods.map((pr) => (
+                          <td key={pr.periodId} className="py-2 px-2 text-center font-mono">
+                            {pr.rawScore !== null ? (
+                              <span className="font-semibold text-academic-text">
+                                {pr.rawScore}
+                              </span>
+                            ) : (
+                              <span className="text-academic-muted/60">—</span>
+                            )}
+                          </td>
+                        ))}
+                        <td className="py-2 px-2.5 text-center font-mono font-semibold bg-academic-selected/30 text-academic-primary">
+                          {summary.term1Cumulative !== null ? `${summary.term1Cumulative}%` : '—'}
+                        </td>
+                        <td className="py-2 px-2.5 text-center font-mono font-bold bg-academic-selected/50 text-academic-primary">
+                          {summary.finalCumulative !== null ? `${summary.finalCumulative}%` : '—'}
+                        </td>
+                        <td className="py-2 px-2.5 text-center whitespace-nowrap">
+                          <Badge
+                            tone={
+                              summary.passed === null
+                                ? 'neutral'
+                                : summary.passed
+                                  ? 'primary'
+                                  : 'danger'
+                            }
+                          >
+                            {summary.letter} · {isAr ? summary.labelAr : summary.labelEn}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Surface>
+            )
+          ) : filteredGrades.length === 0 ? (
             <EmptyState
               title={isAr ? 'لا توجد درجات مسجلة لهذا الفصل' : 'No grades recorded'}
               description={
@@ -898,12 +1126,12 @@ export function HomeworkPanel({
                 value={editGradeSubject}
                 onChange={(e) => setEditGradeSubject(e.target.value)}
               >
-                {SUBJECT_PRESETS_AR.map((s) => (
+                {distinctSubjects.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
                 ))}
-                {!SUBJECT_PRESETS_AR.includes(editGradeSubject) && editGradeSubject && (
+                {!distinctSubjects.includes(editGradeSubject) && editGradeSubject && (
                   <option value={editGradeSubject}>{editGradeSubject}</option>
                 )}
               </Select>
@@ -916,14 +1144,18 @@ export function HomeworkPanel({
                 value={editGradeTerm}
                 onChange={(e) => setEditGradeTerm(e.target.value)}
               >
-                {TERM_PRESETS_AR.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-                {!TERM_PRESETS_AR.includes(editGradeTerm) && editGradeTerm && (
-                  <option value={editGradeTerm}>{editGradeTerm}</option>
-                )}
+                {enabledPeriods.map((p) => {
+                  const label = isAr ? p.labelAr : p.labelEn;
+                  return (
+                    <option key={p.id} value={label}>
+                      {label}
+                    </option>
+                  );
+                })}
+                {!enabledPeriods.some(
+                  (p) => p.labelAr === editGradeTerm || p.labelEn === editGradeTerm,
+                ) &&
+                  editGradeTerm && <option value={editGradeTerm}>{editGradeTerm}</option>}
               </Select>
             </div>
             <div>
@@ -1070,7 +1302,7 @@ export function HomeworkPanel({
                 {isAr ? 'المادة' : 'Subject'}
               </label>
               <Select value={subjectName} onChange={(e) => setSubjectName(e.target.value)}>
-                {SUBJECT_PRESETS_AR.map((s) => (
+                {distinctSubjects.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -1081,12 +1313,25 @@ export function HomeworkPanel({
               <label className="block text-[11px] font-medium text-academic-muted mb-1">
                 {isAr ? 'الفترة / الاختبار' : 'Term / Exam'}
               </label>
-              <Select value={term} onChange={(e) => setTerm(e.target.value)}>
-                {TERM_PRESETS_AR.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
+              <Select
+                value={term}
+                onChange={(e) => {
+                  const nextTerm = e.target.value;
+                  setTerm(nextTerm);
+                  const found = enabledPeriods.find(
+                    (p) => (isAr ? p.labelAr : p.labelEn) === nextTerm,
+                  );
+                  if (found) setMaxScore(String(found.maxScore));
+                }}
+              >
+                {enabledPeriods.map((p) => {
+                  const label = isAr ? p.labelAr : p.labelEn;
+                  return (
+                    <option key={p.id} value={label}>
+                      {label} (/{p.maxScore})
+                    </option>
+                  );
+                })}
               </Select>
             </div>
             <div>
@@ -1125,12 +1370,21 @@ export function HomeworkPanel({
                     max={maxScore}
                     placeholder="—"
                     value={bulkScores[st.id] ?? ''}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '') {
+                        setBulkScores((prev) => ({ ...prev, [st.id]: '' }));
+                        return;
+                      }
+                      const num = Number(val);
+                      const max = Number(maxScore) || 100;
+                      const clamped =
+                        Number.isNaN(num) ? '' : num < 0 ? '0' : num > max ? String(max) : val;
                       setBulkScores((prev) => ({
                         ...prev,
-                        [st.id]: e.target.value,
-                      }))
-                    }
+                        [st.id]: clamped,
+                      }));
+                    }}
                     className="w-20 h-8 text-center font-mono text-[12px]"
                   />
                   <span className="text-[11px] font-mono text-academic-muted">
@@ -1151,6 +1405,261 @@ export function HomeworkPanel({
                 : 'Save All Grades'}
           </Button>
         </form>
+      </Modal>
+
+      {/* Customize School Grading System Modal */}
+      <Modal
+        open={configModalOpen}
+        title={isAr ? 'تخصيص نظام الدرجات والأوزان' : 'Customize Grading System & Weights'}
+        onClose={() => setConfigModalOpen(false)}
+      >
+        <div className="space-y-4 max-h-[75vh] overflow-y-auto pe-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-2.5 rounded-[4px] border border-academic-border bg-academic-bg/40 text-[12px]">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draftConfig.carryPreviousMonthsToMidterm}
+                onChange={(e) =>
+                  setDraftConfig((prev) => ({
+                    ...prev,
+                    carryPreviousMonthsToMidterm: e.target.checked,
+                  }))
+                }
+              />
+              <span>
+                {isAr
+                  ? 'تأثير درجات الشهور السابقة على محصلة النصفي'
+                  : 'Previous months affect Midterm Total'}
+              </span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draftConfig.carryPreviousMonthsToFinal}
+                onChange={(e) =>
+                  setDraftConfig((prev) => ({
+                    ...prev,
+                    carryPreviousMonthsToFinal: e.target.checked,
+                  }))
+                }
+              />
+              <span>
+                {isAr
+                  ? 'تأثير درجات الشهور والنصفي على المحصلة النهائية'
+                  : 'Previous months & Midterm affect Final Total'}
+              </span>
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-academic-muted">
+                {isAr ? 'درجة النجاح (%):' : 'Passing Score (%):'}
+              </span>
+              <Input
+                type="number"
+                min="0"
+                max="100"
+                value={draftConfig.passingScore}
+                onChange={(e) =>
+                  setDraftConfig((prev) => ({
+                    ...prev,
+                    passingScore: Number(e.target.value) || 0,
+                  }))
+                }
+                className="w-20 h-7 text-center font-mono text-[12px]"
+              />
+            </div>
+            <div className="flex items-center justify-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  setDraftConfig(JSON.parse(JSON.stringify(DEFAULT_GRADING_CONFIG)))
+                }
+              >
+                {isAr ? 'استعادة الافتراضي (3 شهور + نصفي + 3 شهور + نهائي)' : 'Reset Default'}
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-[12px] font-semibold text-academic-text">
+                {isAr ? 'الفترات والاختبارات' : 'Grading Periods & Exams'}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  setDraftConfig((prev) => ({
+                    ...prev,
+                    periods: [
+                      ...prev.periods,
+                      {
+                        id: `custom_${Date.now()}`,
+                        labelAr: `فترة جديدة ${prev.periods.length + 1}`,
+                        labelEn: `Period ${prev.periods.length + 1}`,
+                        termGroup: 'TERM_2',
+                        maxScore: 100,
+                        weight: 10,
+                        isExam: false,
+                        enabled: true,
+                      } satisfies GradingPeriodConfig,
+                    ],
+                  }))
+                }
+              >
+                <Plus className="w-3 h-3" strokeWidth={1.75} />
+                <span>{isAr ? 'إضافة فترة' : 'Add Period'}</span>
+              </Button>
+            </div>
+
+            <div className="space-y-1.5">
+              {draftConfig.periods.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className="p-2 rounded-[4px] border border-academic-border bg-academic-surface grid grid-cols-12 gap-1.5 items-center text-[11px]"
+                >
+                  <div className="col-span-4">
+                    <Input
+                      value={isAr ? p.labelAr : p.labelEn}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          periods: prev.periods.map((item, i) =>
+                            i === idx
+                              ? isAr
+                                ? { ...item, labelAr: val }
+                                : { ...item, labelEn: val }
+                              : item,
+                          ),
+                        }));
+                      }}
+                      className="h-7 text-[11px]"
+                    />
+                  </div>
+                  <div className="col-span-3">
+                    <Select
+                      value={p.termGroup}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          periods: prev.periods.map((item, i) =>
+                            i === idx
+                              ? {
+                                  ...item,
+                                  termGroup: e.target.value as 'TERM_1' | 'TERM_2',
+                                }
+                              : item,
+                          ),
+                        }))
+                      }
+                      className="h-7 text-[11px]"
+                    >
+                      <option value="TERM_1">{isAr ? 'النصف 1' : 'Term 1'}</option>
+                      <option value="TERM_2">{isAr ? 'النصف 2' : 'Term 2'}</option>
+                    </Select>
+                  </div>
+                  <div className="col-span-2">
+                    <Input
+                      type="number"
+                      min="1"
+                      title={isAr ? 'الدرجة العظمى' : 'Max'}
+                      value={p.maxScore}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          periods: prev.periods.map((item, i) =>
+                            i === idx
+                              ? { ...item, maxScore: Number(e.target.value) || 100 }
+                              : item,
+                          ),
+                        }))
+                      }
+                      className="h-7 text-center font-mono text-[11px]"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <Input
+                      type="number"
+                      min="0"
+                      title={isAr ? 'الوزن %' : 'Weight %'}
+                      value={p.weight}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          periods: prev.periods.map((item, i) =>
+                            i === idx
+                              ? { ...item, weight: Number(e.target.value) || 0 }
+                              : item,
+                          ),
+                        }))
+                      }
+                      className="h-7 text-center font-mono text-[11px]"
+                    />
+                  </div>
+                  <div className="col-span-1 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          periods: prev.periods.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="p-1 text-academic-muted hover:text-red-600"
+                      title={isAr ? 'حذف' : 'Remove'}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            className="w-full"
+            disabled={savingConfig}
+            onClick={async () => {
+              setSavingConfig(true);
+              try {
+                const res = await apiFetch<{ config: SchoolGradingConfig }>(
+                  '/homework/grading-config',
+                  {
+                    method: 'PUT',
+                    schoolId,
+                    body: JSON.stringify(draftConfig),
+                  },
+                );
+                setGradingConfig(res.config);
+                setConfigModalOpen(false);
+                toast.success(
+                  isAr
+                    ? 'تم حفظ نظام الدرجات وتحديث المحصلات'
+                    : 'Grading configuration saved',
+                );
+              } catch (err) {
+                toast.error(
+                  err instanceof Error ? err.message : 'Failed to save grading config',
+                );
+              } finally {
+                setSavingConfig(false);
+              }
+            }}
+          >
+            {savingConfig
+              ? isAr
+                ? 'جاري الحفظ...'
+                : 'Saving...'
+              : isAr
+                ? 'حفظ نظام الدرجات'
+                : 'Save Grading System'}
+          </Button>
+        </div>
       </Modal>
     </div>
   );
