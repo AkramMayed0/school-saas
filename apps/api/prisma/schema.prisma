@@ -125,9 +125,10 @@ model SchoolMembership {
   id        String   @id @default(cuid())
   userId    String
   schoolId     String
-  isActive     Boolean  @default(true)
-  customFields Json?
-  createdAt    DateTime @default(now())
+  isActive        Boolean  @default(true)
+  customFields    Json?
+  dashboardLayout Json?
+  createdAt       DateTime @default(now())
 
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   school           School                 @relation(fields: [schoolId], references: [id], onDelete: Cascade)
