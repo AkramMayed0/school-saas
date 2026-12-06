@@ -28,6 +28,7 @@ import {
   CreateClassroomDto,
   CreateGradeDto,
   CreateStaffDto,
+  CreateTeacherAssignmentDto,
   CreateStudentDto,
   CreateSubjectDto,
   CreateTimetableSlotDto,
@@ -528,5 +529,53 @@ export class SchoolAdminController {
   @Delete('timetable/:id')
   deleteTimetableSlot(@Req() req: { schoolId: string }, @Param('id') id: string) {
     return this.schoolAdminService.deleteTimetableSlot(req.schoolId, id);
+  }
+
+  @Roles(
+    SchoolRole.SCHOOL_ADMIN,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.SUPERVISOR,
+    SchoolRole.TEACHER,
+  )
+  @Get('teacher-assignments')
+  listTeacherAssignments(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+  ) {
+    return this.schoolAdminService.listTeacherAssignments(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+    );
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @Post('teacher-assignments')
+  createTeacherAssignment(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+    @Body() dto: CreateTeacherAssignmentDto,
+  ) {
+    return this.schoolAdminService.createTeacherAssignment(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      dto,
+    );
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @Delete('teacher-assignments/:id')
+  deleteTeacherAssignment(
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.schoolAdminService.deleteTeacherAssignment(
+      req.schoolId,
+      user.userId,
+      req.schoolRoles,
+      id,
+    );
   }
 }

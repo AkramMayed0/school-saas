@@ -48,6 +48,7 @@ async function main() {
   await prisma.groupPost.deleteMany();
   await prisma.groupMember.deleteMany();
   await prisma.group.deleteMany();
+  await prisma.teacherSubjectAssignment.deleteMany();
   await prisma.timetableSlot.deleteMany();
   await prisma.subject.deleteMany();
   await prisma.parentStudentLink.deleteMany();
@@ -376,6 +377,17 @@ async function main() {
   }
 
   await prisma.timetableSlot.createMany({ data: timetableRows });
+
+  await prisma.teacherSubjectAssignment.createMany({
+    data: [
+      { schoolId: school.id, teacherUserId: teacher1.id, classroomId: class1A.id, subjectId: mathSub.id },
+      { schoolId: school.id, teacherUserId: teacher1.id, classroomId: class1B.id, subjectId: mathSub.id },
+      { schoolId: school.id, teacherUserId: teacher2.id, classroomId: class1A.id, subjectId: arabicSub.id },
+      { schoolId: school.id, teacherUserId: teacher2.id, classroomId: class2A.id, subjectId: arabicSub.id },
+      { schoolId: school.id, teacherUserId: teacher3.id, classroomId: class1A.id, subjectId: scienceSub.id },
+      { schoolId: school.id, teacherUserId: teacher3.id, classroomId: class1B.id, subjectId: scienceSub.id },
+    ],
+  });
 
   // 8. Students (6 students including siblings across classrooms) & Parents (3 parents)
   async function createStudent(opts: {

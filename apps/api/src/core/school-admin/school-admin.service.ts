@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   Injectable,
   NotFoundException,
@@ -100,18 +101,29 @@ export class SchoolAdminService {
     }
 
     if (roleSet.has(SchoolRole.TEACHER)) {
-      const [homerooms, slotRooms] = await Promise.all([
+      const [homerooms, slotRooms, assignedRooms] = await Promise.all([
         this.prisma.classroom.findMany({
           where: { schoolId, homeroomTeacherId: userId },
           select: { id: true },
         }),
         this.prisma.timetableSlot.findMany({
-          where: { schoolId, teacherName: membership.user.fullName },
+          where: {
+            schoolId,
+            OR: [
+              { teacherUserId: userId },
+              { teacherName: membership.user.fullName },
+            ],
+          },
+          select: { classroomId: true },
+        }),
+        this.prisma.teacherSubjectAssignment.findMany({
+          where: { schoolId, teacherUserId: userId },
           select: { classroomId: true },
         }),
       ]);
       for (const r of homerooms) ids.add(r.id);
       for (const s of slotRooms) ids.add(s.classroomId);
+      for (const a of assignedRooms) ids.add(a.classroomId);
     }
 
     return Array.from(ids);
@@ -2255,6 +2267,143 @@ export class SchoolAdminService {
       }),
     ]);
 
+    return { success: true };
+  }
+
+  async listTeacherAssignments(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+  ) {
+    const isAdminOrVP =
+      roles.includes(SchoolRole.SCHOOL_ADMIN) ||
+      roles.includes(SchoolRole.VICE_PRINCIPAL);
+    const isSupervisor = roles.includes(SchoolRole.SUPERVISOR);
+    const scopedRoomIds = await this.getScopedClassroomIds(schoolId, userId);
+
+    const assignments = await this.prisma.teacherSubjectAssignment.findMany({
+      where: {
+        schoolId,
+        ...(scopedRoomIds !== null
+          ? { classroomId: { in: scopedRoomIds } }
+          : {}),
+        ...(!isAdminOrVP && !isSupervisor ? { teacherUserId: userId } : {}),
+      },
+      include: {
+        classroom: { include: { grade: true } },
+        subject: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const teacherIds = Array.from(new Set(assignments.map((a) => a.teacherUserId)));
+    const teachers =
+      teacherIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: teacherIds } },
+            select: { id: true, fullName: true, username: true },
+          })
+        : [];
+    const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+
+    return assignments.map((a) => ({
+      id: a.id,
+      teacherUserId: a.teacherUserId,
+      teacher: teacherMap.get(a.teacherUserId) ?? null,
+      classroomId: a.classroomId,
+      classroom: a.classroom,
+      subjectId: a.subjectId,
+      subject: a.subject,
+      createdAt: a.createdAt,
+    }));
+  }
+
+  async createTeacherAssignment(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    dto: { teacherUserId: string; classroomId: string; subjectId: string },
+  ) {
+    const isAdminOrVP =
+      roles.includes(SchoolRole.SCHOOL_ADMIN) ||
+      roles.includes(SchoolRole.VICE_PRINCIPAL);
+
+    if (!isAdminOrVP) {
+      const scopedRoomIds = await this.getScopedClassroomIds(schoolId, userId);
+      if (scopedRoomIds !== null && !scopedRoomIds.includes(dto.classroomId)) {
+        throw new ForbiddenException(
+          'You do not have permission to assign teachers to this classroom',
+        );
+      }
+    }
+
+    const [teacherMem, classroom, subject] = await Promise.all([
+      this.prisma.schoolMembership.findFirst({
+        where: { schoolId, userId: dto.teacherUserId, isActive: true },
+      }),
+      this.prisma.classroom.findFirst({
+        where: { id: dto.classroomId, schoolId },
+      }),
+      this.prisma.subject.findFirst({
+        where: { id: dto.subjectId, schoolId },
+      }),
+    ]);
+
+    if (!teacherMem || !classroom || !subject) {
+      throw new BadRequestException(
+        'Invalid teacher, classroom, or subject for this school',
+      );
+    }
+
+    return this.prisma.teacherSubjectAssignment.upsert({
+      where: {
+        schoolId_teacherUserId_classroomId_subjectId: {
+          schoolId,
+          teacherUserId: dto.teacherUserId,
+          classroomId: dto.classroomId,
+          subjectId: dto.subjectId,
+        },
+      },
+      update: {},
+      create: {
+        schoolId,
+        teacherUserId: dto.teacherUserId,
+        classroomId: dto.classroomId,
+        subjectId: dto.subjectId,
+      },
+      include: {
+        classroom: { include: { grade: true } },
+        subject: true,
+      },
+    });
+  }
+
+  async deleteTeacherAssignment(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    id: string,
+  ) {
+    const existing = await this.prisma.teacherSubjectAssignment.findFirst({
+      where: { id, schoolId },
+    });
+    if (!existing) {
+      throw new NotFoundException('Assignment not found');
+    }
+
+    const isAdminOrVP =
+      roles.includes(SchoolRole.SCHOOL_ADMIN) ||
+      roles.includes(SchoolRole.VICE_PRINCIPAL);
+    if (!isAdminOrVP) {
+      const scopedRoomIds = await this.getScopedClassroomIds(schoolId, userId);
+      if (scopedRoomIds !== null && !scopedRoomIds.includes(existing.classroomId)) {
+        throw new ForbiddenException(
+          'You do not have permission to remove this assignment',
+        );
+      }
+    }
+
+    await this.prisma.teacherSubjectAssignment.delete({ where: { id } });
     return { success: true };
   }
 }

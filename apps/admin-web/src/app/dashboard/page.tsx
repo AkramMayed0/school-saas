@@ -106,6 +106,7 @@ import {
 } from '@/components/features/settings/DynamicFieldsForm';
 import { CustomFieldsSettingsPanel } from '@/components/features/settings/CustomFieldsSettingsPanel';
 import { GradesCertificatesPanel } from '@/components/features/modules/GradesCertificatesPanel';
+import { MyStudentsPanel } from '@/components/features/modules/MyStudentsPanel';
 
 type Tab =
   | 'overview'
@@ -113,6 +114,7 @@ type Tab =
   | 'timetable'
   | 'staff'
   | 'students'
+  | 'my_students'
   | 'parents'
   | 'groups'
   | 'communication'
@@ -541,6 +543,17 @@ export default function SchoolDashboardPage() {
           label: isTeacher ? (isAr ? 'طلابي' : 'My Students') : isAr ? 'الطلاب' : 'Students',
           icon: BookOpen,
           badge: students.length,
+        },
+        {
+          id: 'my_students',
+          label: canManageSchool || isSupervisor
+            ? isAr
+              ? 'إسناد المعلمين وطلابي'
+              : 'Teacher Assignments'
+            : isAr
+              ? 'فصولي وموادي'
+              : 'My Classes & Subjects',
+          icon: Users,
         },
         ...(canManageSchool
           ? [{ id: 'parents', label: isAr ? 'أولياء الأمور' : 'Parents', icon: Users, badge: parents.length }]
@@ -1134,6 +1147,20 @@ export default function SchoolDashboardPage() {
                 <span role="status">{directory.page} / {Math.ceil(directory.total / directory.limit)} · {directory.total} {isAr ? 'طالب' : 'students'}</span>
                 <Button type="button" variant="secondary" size="sm" disabled={directoryLoading || directoryPage * directory.limit >= directory.total} onClick={() => setDirectoryPage((page) => page + 1)}>{isAr ? 'التالي' : 'Next'}</Button>
               </nav>
+            )}
+
+            {tab === 'my_students' && overview && (
+              <MyStudentsPanel
+                schoolId={schoolId}
+                currentUserId={session?.user.id ?? ''}
+                canAssignTeachers={canManageSchool || isSupervisor}
+                activeModules={activeModules}
+                grades={overview.grades}
+                classrooms={overview.classrooms}
+                staff={staff}
+                students={activeStudents}
+                locale={locale}
+              />
             )}
 
             {tab === 'groups' && overview && (

@@ -321,6 +321,20 @@ export class CreateSubjectDto {
   code?: string;
 }
 
+export class CreateTeacherAssignmentDto {
+  @IsString()
+  @IsNotEmpty()
+  teacherUserId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  classroomId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  subjectId!: string;
+}
+
 export class CreateTimetableSlotDto {
   @IsString()
   @IsNotEmpty()
