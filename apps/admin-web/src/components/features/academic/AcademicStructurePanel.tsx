@@ -61,6 +61,9 @@ export function AcademicStructurePanel({
 
   const [showGradeModal, setShowGradeModal] = useState(false);
   const [gradeName, setGradeName] = useState('');
+  const [showYearModal, setShowYearModal] = useState(false);
+  const [newYearName, setNewYearName] = useState('');
+  const [newYearIsCurrent, setNewYearIsCurrent] = useState(true);
 
   // Year-End Rollover Wizard
   const [showRolloverModal, setShowRolloverModal] = useState(false);
@@ -128,6 +131,64 @@ export function AcademicStructurePanel({
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create grade');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openCreateYearModal() {
+    setNewYearName('');
+    setNewYearIsCurrent(academicYears.length === 0);
+    setShowYearModal(true);
+  }
+
+  async function handleCreateAcademicYear(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newYearName.trim()) return;
+    setError('');
+    setBusy(true);
+    try {
+      await apiFetch('/school-admin/academic-years', {
+        method: 'POST',
+        schoolId,
+        body: JSON.stringify({
+          name: newYearName.trim(),
+          isCurrent: newYearIsCurrent,
+        }),
+      });
+      toast.success(
+        isAr ? 'تم إنشاء السنة الدراسية بنجاح' : 'Academic year created',
+      );
+      setShowYearModal(false);
+      setNewYearName('');
+      await onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create academic year';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleActivateAcademicYear(yearId: string, yearName: string) {
+    setError('');
+    setBusy(true);
+    try {
+      await apiFetch(`/school-admin/academic-years/${yearId}/activate`, {
+        method: 'POST',
+        schoolId,
+      });
+      toast.success(
+        isAr
+          ? `تم تعيين "${yearName}" كسنة دراسية حالية`
+          : `Set "${yearName}" as current academic year`,
+      );
+      await onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to activate academic year';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -268,22 +329,48 @@ export function AcademicStructurePanel({
             {isAr ? 'كل السنوات' : 'All Years'}
           </button>
           {academicYears.map((y) => (
-            <button
-              key={y.id}
-              type="button"
-              onClick={() => setSelectedYearFilter(y.name)}
-              className={`px-3 py-1.5 rounded-[4px] text-[12px] font-mono border transition-colors duration-150 ${
-                selectedYearFilter === y.name
-                  ? 'bg-academic-selected border-academic-primary/40 text-academic-primary font-semibold'
-                  : 'bg-academic-surface border-academic-border text-academic-muted hover:text-academic-text'
-              }`}
-            >
-              <span>{y.name}</span>
-            </button>
+            <div key={y.id} className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSelectedYearFilter(y.name)}
+                className={`px-3 py-1.5 rounded-[4px] text-[12px] font-mono border transition-colors duration-150 inline-flex items-center gap-1.5 ${
+                  selectedYearFilter === y.name
+                    ? 'bg-academic-selected border-academic-primary/40 text-academic-primary font-semibold'
+                    : 'bg-academic-surface border-academic-border text-academic-muted hover:text-academic-text'
+                }`}
+              >
+                <span>{y.name}</span>
+                {y.isCurrent && (
+                  <span className="text-[10px] font-sans px-1.5 py-0.2 rounded bg-academic-primary/15 text-academic-primary">
+                    {isAr ? 'الحالية' : 'Current'}
+                  </span>
+                )}
+              </button>
+              {!y.isCurrent && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleActivateAcademicYear(y.id, y.name)}
+                  className="px-2 py-1.5 rounded-[4px] text-[11px] border border-academic-border bg-academic-surface text-academic-muted hover:text-academic-primary hover:border-academic-primary/40 transition-colors"
+                  title={isAr ? 'تعيين كسنة حالية' : 'Set as current year'}
+                >
+                  {isAr ? 'تفعيل' : 'Set Current'}
+                </button>
+              )}
+            </div>
           ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={openCreateYearModal}
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>{isAr ? 'إضافة سنة دراسية' : 'Add Year'}</span>
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -600,6 +687,43 @@ export function AcademicStructurePanel({
             </Button>
           </form>
         )}
+      </Modal>
+
+      <Modal
+        open={showYearModal}
+        title={isAr ? 'إضافة سنة دراسية جديدة' : 'New Academic Year'}
+        onClose={() => setShowYearModal(false)}
+      >
+        <form onSubmit={handleCreateAcademicYear} className="space-y-3">
+          <div>
+            <label className="block text-[12px] font-medium mb-1">
+              {isAr ? 'اسم السنة الدراسية' : 'Academic Year Name'}
+            </label>
+            <Input
+              required
+              placeholder={isAr ? 'مثال: 2026-2027' : 'e.g. 2026-2027'}
+              value={newYearName}
+              onChange={(e) => setNewYearName(e.target.value)}
+            />
+          </div>
+          <label className="flex items-center gap-2 text-[12px] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newYearIsCurrent}
+              onChange={(e) => setNewYearIsCurrent(e.target.checked)}
+            />
+            <span>{isAr ? 'تعيين كسنة دراسية حالية' : 'Set as current academic year'}</span>
+          </label>
+          <Button type="submit" size="sm" disabled={busy} className="w-full">
+            {busy
+              ? isAr
+                ? 'جاري الإنشاء...'
+                : 'Creating...'
+              : isAr
+                ? 'إنشاء السنة الدراسية'
+                : 'Create Academic Year'}
+          </Button>
+        </form>
       </Modal>
 
       <ConfirmDialog
