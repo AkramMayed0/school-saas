@@ -63,8 +63,9 @@ interface MessageItem {
 }
 
 interface ContactItem {
-  id: string;
+  userId: string;
   fullName: string;
+  username?: string;
   roles: string[];
 }
 
@@ -181,6 +182,7 @@ export function ChatScreen({
     setActiveConv(null);
     setMessages([]);
     setShowContacts(false);
+    setContacts([]);
     setChatError('');
     setNotice('');
   }, [schoolId, onSubScreenChange]);
@@ -189,6 +191,7 @@ export function ChatScreen({
     onSubScreenChange?.(true);
     setActiveConv(c);
     setShowContacts(false);
+    setContacts([]);
     setChatError('');
     setNotice('');
     setMessages([]);
@@ -222,12 +225,12 @@ export function ChatScreen({
         method: 'POST',
         token,
         schoolId,
-        body: JSON.stringify({ targetUserId: contact.id }),
+        body: JSON.stringify({ targetUserId: contact.userId }),
       });
       onRefreshConversations();
       await openConversation({
         id: conv.id,
-        otherUser: conv.otherUser ?? { id: contact.id, fullName: contact.fullName },
+        otherUser: conv.otherUser ?? { id: contact.userId, fullName: contact.fullName },
         lastMessage: conv.lastMessage ?? null,
       });
     } catch (e) {
@@ -266,8 +269,7 @@ export function ChatScreen({
         ? `↩ ${targetAuthorName ? `${targetAuthorName}: ` : ''}${stripReplyPrefix(replyTo.content).slice(0, 50)}\n${draft.trim()}`
         : draft.trim();
       const res = await appFetch<{
-        outsideWorkingHours?: boolean;
-        autoReply?: string | null;
+        outsideWorkHoursReply?: string | null;
       }>(`/communication/conversations/${activeConv.id}/messages`, {
         method: 'POST',
         token,
@@ -276,11 +278,8 @@ export function ChatScreen({
       });
       setDraft('');
       setReplyTo(null);
-      if (res?.outsideWorkingHours) {
-        setNotice(
-          res.autoReply ||
-            'تم إرسال رسالتك، وهي خارج ساعات عمل المعلم وسيتم الرد عليها في أقرب وقت.',
-        );
+      if (res?.outsideWorkHoursReply) {
+        setNotice(res.outsideWorkHoursReply);
       }
       await loadMessages(activeConv.id);
       onRefreshConversations();
@@ -525,7 +524,7 @@ export function ChatScreen({
           ) : (
             contacts.map((ct) => (
               <TouchableOpacity
-                key={ct.id}
+                key={ct.userId}
                 style={styles.contactRow}
                 onPress={() => startConversationWith(ct)}
               >
