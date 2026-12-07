@@ -18,6 +18,7 @@ import {
 export interface ClassroomItem {
   id: string;
   name: string;
+  capacity?: number | null;
   homeroomTeacherId?: string | null;
   homeroomTeacherName?: string | null;
   grade: { name: string };

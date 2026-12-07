@@ -109,6 +109,16 @@ export function StudentPolicySettingsPanel({
       labelAr: 'تفعيل نظام المنح الدراسية وشروط المعدل',
       labelEn: 'Enable Scholarships & Grade Requirements',
     },
+    {
+      key: 'autoOverflowToNextSection',
+      labelAr: 'الانتقال تلقائياً للشعبة التالية عند امتلاء الشعبة',
+      labelEn: 'Auto-overflow to next section when classroom is full',
+    },
+    {
+      key: 'autoRolloverByGrades',
+      labelAr: 'تصنيف النجاح والرسوب تلقائياً من الدرجات عند الترحيل',
+      labelEn: 'Auto-classify Pass/Fail from grades during Year Rollover',
+    },
   ];
 
   return (
@@ -177,6 +187,69 @@ export function StudentPolicySettingsPanel({
               setConfig((prev) => ({
                 ...prev,
                 pledgeAlertDaysBefore: Math.max(1, Number(e.target.value) || 7),
+              }))
+            }
+          />
+        </div>
+        <div>
+          <label className="block text-[12px] font-medium text-academic-muted mb-1">
+            {isAr
+              ? 'السعة الافتراضية لكل شعبة (عدد الطلاب)'
+              : 'Default Section Capacity (Students)'}
+          </label>
+          <Input
+            type="number"
+            min="1"
+            value={config.defaultClassroomCapacity}
+            onChange={(e) =>
+              setConfig((prev) => ({
+                ...prev,
+                defaultClassroomCapacity: Math.max(1, Number(e.target.value) || 30),
+              }))
+            }
+          />
+        </div>
+        <div>
+          <label className="block text-[12px] font-medium text-academic-muted mb-1">
+            {isAr ? 'استراتيجية توزيع الشعب' : 'Section Distribution Strategy'}
+          </label>
+          <select
+            value={config.autoAssignSectionStrategy}
+            onChange={(e) =>
+              setConfig((prev) => ({
+                ...prev,
+                autoAssignSectionStrategy:
+                  e.target.value === 'BALANCED' ? 'BALANCED' : 'SEQUENTIAL',
+              }))
+            }
+            className="w-full h-9 rounded-[4px] border border-academic-border bg-academic-surface px-2.5 text-[13px] text-academic-text"
+          >
+            <option value="SEQUENTIAL">
+              {isAr ? 'تسلسلي (ملء أ ثم ب ثم ج...)' : 'Sequential (A then B then C...)'}
+            </option>
+            <option value="BALANCED">
+              {isAr ? 'متوازن (أقل شعبة امتلاءً أولاً)' : 'Balanced (Least full first)'}
+            </option>
+          </select>
+        </div>
+        <div>
+          <label className="block text-[12px] font-medium text-academic-muted mb-1">
+            {isAr
+              ? 'نسبة النجاح للترحيل التلقائي (%)'
+              : 'Pass Threshold for Auto-Rollover (%)'}
+          </label>
+          <Input
+            type="number"
+            min="0"
+            max="100"
+            value={config.autoRolloverPassThreshold}
+            onChange={(e) =>
+              setConfig((prev) => ({
+                ...prev,
+                autoRolloverPassThreshold: Math.min(
+                  100,
+                  Math.max(0, Number(e.target.value) || 50),
+                ),
               }))
             }
           />

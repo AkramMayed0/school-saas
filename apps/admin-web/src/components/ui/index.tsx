@@ -93,12 +93,14 @@ export function Badge({
 export function Surface({
   className = '',
   children,
-}: {
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> & {
   className?: string;
   children: React.ReactNode;
 }) {
   return (
     <div
+      {...props}
       className={`bg-academic-surface border border-academic-border rounded-[6px] ${className}`}
     >
       {children}

@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { ArrowUpRight, GraduationCap, Pencil, Plus, Trash2, UserCheck, Users } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, GraduationCap, GripVertical, Pencil, Plus, Trash2, UserCheck, Users } from 'lucide-react';
 import { DEFAULT_STUDENT_POLICY_CONFIG, SchoolStudentPolicyConfig } from '@school-saas/shared';
 import { apiFetch } from '@/lib/api';
 import { Locale } from '@/lib/design-tokens';
@@ -19,6 +19,10 @@ import {
   Surface,
 } from '@/components/ui';
 import {
+  AssignmentBoardMode,
+  ClassroomAssignmentBoard,
+} from './ClassroomAssignmentBoard';
+import {
   ClassroomDetailDrawer,
   ClassroomItem,
   ClassroomStudentSummary,
@@ -33,6 +37,8 @@ export function AcademicStructurePanel({
   students = [],
   activeModules = [],
   studentPolicy = DEFAULT_STUDENT_POLICY_CONFIG,
+  initialViewMode = 'structure',
+  initialBoardMode = 'students',
   locale,
   onRefresh,
   onSelectStudent,
@@ -42,17 +48,24 @@ export function AcademicStructurePanel({
   academicYears: { id: string; name: string; isCurrent: boolean }[];
   grades: { id: string; name: string; order: number }[];
   classrooms: ClassroomItem[];
-  staff?: { id: string; user: { id: string; fullName: string }; roles: { role: string }[] }[];
+  staff?: { id: string; user: { id: string; username: string; fullName: string; isActive?: boolean }; roles: { role: string }[]; supervisorScopes?: { id: string; allClassrooms: boolean; grade?: { name: string } | null; classroom?: { name: string } | null }[] }[];
   students?: ClassroomStudentSummary[];
   activeModules?: string[];
   studentPolicy?: SchoolStudentPolicyConfig;
+  initialViewMode?: 'structure' | 'drag-assign';
+  initialBoardMode?: AssignmentBoardMode;
   locale: Locale;
   onRefresh: () => Promise<void>;
   onSelectStudent?: (studentId: string) => void;
   onOpenTimetable?: () => void;
 }) {
   const isAr = locale === 'ar';
+  const [viewMode, setViewMode] = useState<'structure' | 'drag-assign'>(initialViewMode);
   const [selectedYearFilter, setSelectedYearFilter] = useState<string>('ALL');
+
+  useEffect(() => {
+    setViewMode(initialViewMode);
+  }, [initialViewMode]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -84,6 +97,7 @@ export function AcademicStructurePanel({
     gradeId: string;
     academicYearId: string;
     homeroomTeacherName: string;
+    capacity: string;
   } | null>(null);
 
   const teacherOptions = useMemo(
@@ -112,6 +126,7 @@ export function AcademicStructurePanel({
       gradeId: defaultGradeId || grades[0]?.id || '',
       academicYearId: currentYear?.id || '',
       homeroomTeacherName: '',
+      capacity: String(studentPolicy.defaultClassroomCapacity || 30),
     });
   }
 
@@ -194,9 +209,36 @@ export function AcademicStructurePanel({
     }
   }
 
+  async function loadRolloverPreview(sourceYearId: string) {
+    if (!sourceYearId || !studentPolicy.autoRolloverByGrades) return;
+    try {
+      const preview = await apiFetch<{
+        students: Array<{
+          studentProfileId: string;
+          suggestedDecision: 'PROMOTED' | 'REPEATING' | 'SUPPLEMENTARY';
+        }>;
+      }>(`/school-admin/academic-years/${sourceYearId}/rollover-preview`, {
+        schoolId,
+      });
+      const autoDecisions: Record<
+        string,
+        'PROMOTED' | 'REPEATING' | 'SUPPLEMENTARY' | 'ON_HOLD' | 'WITHDRAWN'
+      > = {};
+      for (const st of preview.students) {
+        if (st.suggestedDecision !== 'PROMOTED') {
+          autoDecisions[st.studentProfileId] = st.suggestedDecision;
+        }
+      }
+      setRolloverDecisions(autoDecisions);
+    } catch {
+      // Non-blocking fallback to manual selection
+    }
+  }
+
   function openRolloverWizard() {
     const current = academicYears.find((y) => y.isCurrent) || academicYears[0];
-    setRolloverSourceYearId(current?.id || '');
+    const sourceId = current?.id || '';
+    setRolloverSourceYearId(sourceId);
     setRolloverNewYearName('');
     setRolloverCopyRooms(true);
     setRolloverPromote(true);
@@ -204,6 +246,9 @@ export function AcademicStructurePanel({
     setRepeatSearch('');
     setRepeatClassFilter('');
     setShowRolloverModal(true);
+    if (sourceId) {
+      loadRolloverPreview(sourceId);
+    }
   }
 
   async function handleRollover(e: React.FormEvent) {
@@ -279,6 +324,7 @@ export function AcademicStructurePanel({
             name: classroomModal.name,
             gradeId: classroomModal.gradeId,
             academicYearId: classroomModal.academicYearId,
+            capacity: classroomModal.capacity ? Number(classroomModal.capacity) : null,
             homeroomTeacherId: matchedTeacher?.user.id || undefined,
             homeroomTeacherName: classroomModal.homeroomTeacherName.trim() || undefined,
           }),
@@ -290,6 +336,7 @@ export function AcademicStructurePanel({
           body: JSON.stringify({
             name: classroomModal.name,
             gradeId: classroomModal.gradeId,
+            capacity: classroomModal.capacity ? Number(classroomModal.capacity) : null,
             homeroomTeacherId: matchedTeacher?.user.id || null,
             homeroomTeacherName: classroomModal.homeroomTeacherName.trim() || null,
           }),
@@ -310,10 +357,48 @@ export function AcademicStructurePanel({
         title={isAr ? 'الهيكل الدراسي والفصول' : 'Academic Structure & Classrooms'}
         subtitle={
           isAr
-            ? 'إدارة السنوات الدراسية، الصفوف، الفصول وتعيين مربي / مشرف كل فصل'
-            : 'Organize academic years, grade levels, classrooms, and homeroom teachers'
+            ? 'إدارة السنوات الدراسية، الصفوف، الفصول وتوزيع الطلاب والمعلمين بالسحب والإفلات'
+            : 'Organize academic years, grade levels, classrooms, and drag-and-drop assignments'
+        }
+        actions={
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === 'structure' ? 'primary' : 'secondary'}
+              onClick={() => setViewMode('structure')}
+            >
+              <GraduationCap className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{isAr ? 'السنوات والفصول' : 'Structure'}</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === 'drag-assign' ? 'primary' : 'secondary'}
+              onClick={() => setViewMode('drag-assign')}
+            >
+              <GripVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{isAr ? 'توزيع بالسحب والإفلات' : 'Drag & Drop Assign'}</span>
+            </Button>
+          </div>
         }
       />
+
+      {viewMode === 'drag-assign' ? (
+        <ClassroomAssignmentBoard
+          schoolId={schoolId}
+          academicYears={academicYears}
+          grades={grades}
+          classrooms={classrooms}
+          students={students}
+          staff={staff}
+          studentPolicy={studentPolicy}
+          initialMode={initialBoardMode}
+          locale={locale}
+          onRefresh={onRefresh}
+        />
+      ) : (
+        <>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -504,6 +589,7 @@ export function AcademicStructurePanel({
                                   gradeId: grade.id,
                                   academicYearId: '',
                                   homeroomTeacherName: room.homeroomTeacherName || '',
+                                  capacity: String(room.capacity ?? studentPolicy.defaultClassroomCapacity ?? 30),
                                 });
                               }}
                               className="p-1 rounded-[4px] border border-academic-border bg-academic-surface text-academic-muted hover:text-academic-primary"
@@ -529,7 +615,8 @@ export function AcademicStructurePanel({
                           <span className="inline-flex items-center gap-1 font-mono">
                             <Users className="w-3.5 h-3.5" strokeWidth={1.75} />
                             <span>
-                              {room._count.students} {isAr ? 'طالب' : 'students'}
+                              {room._count.students} / {room.capacity ?? studentPolicy.defaultClassroomCapacity}{' '}
+                              {isAr ? 'طالب' : 'students'}
                             </span>
                           </span>
                           <span className="text-academic-primary font-medium">
@@ -636,7 +723,7 @@ export function AcademicStructurePanel({
             </div>
             <div>
               <label className="block text-[12px] font-medium mb-1">
-                {isAr ? 'اسم الفصل' : 'Classroom Name'}
+                {isAr ? 'اسم الفصل / الشعبة' : 'Classroom Name'}
               </label>
               <Input
                 required
@@ -644,6 +731,20 @@ export function AcademicStructurePanel({
                 value={classroomModal.name}
                 onChange={(e) =>
                   setClassroomModal({ ...classroomModal, name: e.target.value })
+                }
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                {isAr ? 'السعة القصوى للشعبة (عدد الطلاب)' : 'Section Max Capacity'}
+              </label>
+              <Input
+                type="number"
+                min="1"
+                placeholder={String(studentPolicy.defaultClassroomCapacity || 30)}
+                value={classroomModal.capacity}
+                onChange={(e) =>
+                  setClassroomModal({ ...classroomModal, capacity: e.target.value })
                 }
               />
             </div>
@@ -1016,6 +1117,8 @@ export function AcademicStructurePanel({
           </Button>
         </form>
       </Modal>
+        </>
+      )}
     </div>
   );
 }

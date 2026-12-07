@@ -447,150 +447,65 @@ export function MyStudentsPanel({
   return (
     <div className="space-y-4">
       <PageHeader
-        title={
-          canAssignTeachers
-            ? isAr
-              ? 'إسناد المعلمين وطلابي'
-              : 'Teacher Assignments & Students'
-            : isAr
-              ? 'طلابي وموادي'
-              : 'My Students & Subjects'
-        }
+        title={isAr ? 'فصولي وموادي' : 'My Classes & Subjects'}
         subtitle={
-          canAssignTeachers
-            ? isAr
-              ? 'ربط كل معلم بالصف والفصل والمادة الدراسية ومتابعة طلابه ورصد الدرجات'
-              : 'Assign teachers to grades, classrooms, and subjects and supervise student marks'
-            : isAr
-              ? 'الطلاب المسندون إليك حسب الصف والفصل والمادة مع رصد الدرجات والحضور والسلوك'
-              : 'Students assigned to your classrooms and subjects with quick grading & attendance'
+          isAr
+            ? 'اختر الشعبة المسندة إليك لعرض طلابها تلقائياً ورصد الدرجات والحضور والسلوك'
+            : 'Select an assigned section to automatically view its students and record marks & attendance'
         }
       />
 
       <ErrorBanner message={error} />
 
-      {/* Admin / Supervisor: Assign Teacher -> Grade -> Classroom -> Subject */}
-      {canAssignTeachers && (
-        <Surface className="p-3.5 space-y-3">
-          <div className="flex items-center gap-2 border-b border-academic-border pb-2">
-            <UserCheck className="w-4 h-4 text-academic-primary" strokeWidth={1.75} />
-            <h3 className="text-[13px] font-semibold text-academic-text">
-              {isAr
-                ? 'إسناد معلم إلى صف وفصل ومادة'
-                : 'Assign Teacher to Grade, Classroom & Subject'}
-            </h3>
-          </div>
-
-          <form
-            onSubmit={handleAssignTeacher}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end"
-          >
-            <div>
-              <label className="block text-[11px] font-medium text-academic-muted mb-1">
-                {isAr ? 'المعلم' : 'Teacher'}
-              </label>
-              <Select
-                value={assignTeacherId}
-                onChange={(e) => setAssignTeacherId(e.target.value)}
-              >
-                {teachers.map((t) => (
-                  <option key={t.user.id} value={t.user.id}>
-                    {t.user.fullName}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-academic-muted mb-1">
-                {isAr ? 'الصف الدراسي' : 'Grade'}
-              </label>
-              <Select
-                value={assignGradeId}
-                onChange={(e) => setAssignGradeId(e.target.value)}
-              >
-                {grades.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-academic-muted mb-1">
-                {isAr ? 'الفصل' : 'Classroom'}
-              </label>
-              <Select
-                value={assignClassroomId}
-                onChange={(e) => setAssignClassroomId(e.target.value)}
-              >
-                {assignClassroomsForGrade.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-academic-muted mb-1">
-                {isAr ? 'المادة' : 'Subject'}
-              </label>
-              <Select
-                value={assignSubjectId}
-                onChange={(e) => setAssignSubjectId(e.target.value)}
-              >
-                {subjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <Button
-              type="submit"
-              size="sm"
-              disabled={
-                savingAssign ||
-                !assignTeacherId ||
-                !assignClassroomId ||
-                !assignSubjectId
-              }
-            >
-              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>{savingAssign ? '...' : isAr ? 'إسناد المعلم' : 'Assign'}</span>
-            </Button>
-          </form>
-
-          {/* Current Assignments Tags */}
-          {assignments.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {assignments.map((a) => (
-                <div
-                  key={a.id}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] border border-academic-border bg-academic-bg/60 text-[11px]"
-                >
-                  <span className="font-semibold text-academic-text">
-                    {a.teacher?.fullName || a.teacherUserId}
-                  </span>
-                  <span className="text-academic-muted">·</span>
-                  <span className="text-academic-primary font-medium">
-                    {a.subject.name}
-                  </span>
-                  <span className="text-academic-muted">
-                    ({a.classroom.grade.name} — {a.classroom.name})
-                  </span>
+      {/* Quick Section Cards for Teachers & Supervisors */}
+      {assignments.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-semibold text-academic-muted">
+            {isAr ? 'الشعب والفصول المسندة (اضغط للدخول السريع لطلاب الشعبة):' : 'Assigned Sections (Click to view students):'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {assignments
+              .filter((a) => !filterTeacherId || a.teacherUserId === filterTeacherId)
+              .map((a) => {
+                const isSelected = filterClassroomId === a.classroomId;
+                const countInRoom = students.filter(
+                  (st) => st.classroom?.id === a.classroomId,
+                ).length;
+                return (
                   <button
+                    key={a.id}
                     type="button"
-                    onClick={() => handleDeleteAssignment(a.id)}
-                    className="text-academic-muted hover:text-red-600 ms-1"
-                    title={isAr ? 'حذف الإسناد' : 'Remove'}
+                    onClick={() => {
+                      if (isSelected) {
+                        setFilterClassroomId('');
+                        setFilterGradeId('');
+                      } else {
+                        setFilterGradeId(a.classroom.grade.id);
+                        setFilterClassroomId(a.classroomId);
+                      }
+                    }}
+                    className={`px-3 py-2 rounded-[5px] border text-start transition-colors ${
+                      isSelected
+                        ? 'bg-academic-selected border-academic-primary ring-1 ring-academic-primary/40'
+                        : 'bg-academic-surface border-academic-border hover:border-academic-primary/40'
+                    }`}
                   >
-                    <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                    <div className="flex items-center gap-2 text-[12px] font-semibold text-academic-text">
+                      <BookOpen className="w-3.5 h-3.5 text-academic-primary" />
+                      <span>
+                        {a.classroom.grade.name} — {a.classroom.name}
+                      </span>
+                      <Badge tone={isSelected ? 'primary' : 'neutral'}>{countInRoom}</Badge>
+                    </div>
+                    <p className="text-[11px] text-academic-muted mt-0.5">
+                      {a.subject.name}
+                      {canAssignTeachers && a.teacher?.fullName ? ` · ${a.teacher.fullName}` : ''}
+                    </p>
                   </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </Surface>
+                );
+              })}
+          </div>
+        </div>
       )}
 
       {/* Filters Bar */}

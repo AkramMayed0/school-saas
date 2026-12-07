@@ -61,6 +61,11 @@ export class CreateClassroomDto {
   @IsString()
   @IsOptional()
   homeroomTeacherName?: string;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  capacity?: number | null;
 }
 
 export class UpdateClassroomDto {
@@ -79,6 +84,11 @@ export class UpdateClassroomDto {
   @IsString()
   @IsOptional()
   homeroomTeacherName?: string | null;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  capacity?: number | null;
 }
 
 export class CreateStaffDto {
@@ -134,6 +144,10 @@ export class CreateStudentDto {
   @IsString()
   @IsOptional()
   classroomId?: string;
+
+  @IsString()
+  @IsOptional()
+  gradeId?: string;
 
   @IsInt()
   @IsOptional()
@@ -213,6 +227,10 @@ export class UpdateStudentDto {
   @IsString()
   @IsOptional()
   classroomId?: string | null;
+
+  @IsBoolean()
+  @IsOptional()
+  allowOverflow?: boolean;
 
   @IsBoolean()
   @IsOptional()
@@ -320,6 +338,39 @@ export class UpdateStudentPolicyDto {
   @IsBoolean()
   @IsOptional()
   enableScholarships?: boolean;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  defaultClassroomCapacity?: number;
+
+  @IsString()
+  @IsOptional()
+  autoAssignSectionStrategy?: 'SEQUENTIAL' | 'BALANCED';
+
+  @IsBoolean()
+  @IsOptional()
+  autoOverflowToNextSection?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  autoRolloverByGrades?: boolean;
+
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  @IsOptional()
+  autoRolloverPassThreshold?: number;
+}
+
+export class AutoAssignClassroomsDto {
+  @IsString()
+  @IsOptional()
+  gradeId?: string;
+
+  @IsString()
+  @IsOptional()
+  academicYearId?: string;
 }
 
 export class UpdateStudentLifecycleDto {
@@ -329,6 +380,10 @@ export class UpdateStudentLifecycleDto {
   @IsString()
   @IsOptional()
   classroomId?: string | null;
+
+  @IsBoolean()
+  @IsOptional()
+  allowOverflow?: boolean;
 
   @IsString()
   @IsOptional()
@@ -438,6 +493,10 @@ export class BulkStudentItemDto {
   @IsString()
   @IsOptional()
   classroomId?: string;
+
+  @IsString()
+  @IsOptional()
+  gradeId?: string;
 
   @IsString()
   @IsOptional()

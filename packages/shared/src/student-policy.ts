@@ -1,6 +1,7 @@
 export type GenderTrack = 'BOYS' | 'GIRLS';
 export type StudyMode = 'REGULAR' | 'HOMESCHOOL';
 export type EnrollmentType = 'NEW' | 'TRANSFERRED' | 'REPEATING';
+export type AutoAssignSectionStrategy = 'SEQUENTIAL' | 'BALANCED';
 
 export interface StudentScholarshipInfo {
   isActive: boolean;
@@ -24,6 +25,11 @@ export interface SchoolStudentPolicyConfig {
   enableExitPledges: boolean;
   pledgeAlertDaysBefore: number;
   enableScholarships: boolean;
+  defaultClassroomCapacity: number;
+  autoAssignSectionStrategy: AutoAssignSectionStrategy;
+  autoOverflowToNextSection: boolean;
+  autoRolloverByGrades: boolean;
+  autoRolloverPassThreshold: number;
 }
 
 export const DEFAULT_STUDENT_POLICY_CONFIG: SchoolStudentPolicyConfig = {
@@ -37,13 +43,18 @@ export const DEFAULT_STUDENT_POLICY_CONFIG: SchoolStudentPolicyConfig = {
   enableExitPledges: true,
   pledgeAlertDaysBefore: 7,
   enableScholarships: true,
+  defaultClassroomCapacity: 30,
+  autoAssignSectionStrategy: 'SEQUENTIAL',
+  autoOverflowToNextSection: true,
+  autoRolloverByGrades: true,
+  autoRolloverPassThreshold: 50,
 };
 
 export function normalizeStudentPolicyConfig(
   raw?: unknown,
 ): SchoolStudentPolicyConfig {
   if (!raw || typeof raw !== 'object') {
-    return DEFAULT_STUDENT_POLICY_CONFIG;
+    return { ...DEFAULT_STUDENT_POLICY_CONFIG };
   }
   const obj = raw as Partial<SchoolStudentPolicyConfig>;
   return {
@@ -63,6 +74,20 @@ export function normalizeStudentPolicyConfig(
         ? obj.pledgeAlertDaysBefore
         : 7,
     enableScholarships: obj.enableScholarships !== false,
+    defaultClassroomCapacity:
+      typeof obj.defaultClassroomCapacity === 'number' && obj.defaultClassroomCapacity >= 1
+        ? Math.floor(obj.defaultClassroomCapacity)
+        : 30,
+    autoAssignSectionStrategy:
+      obj.autoAssignSectionStrategy === 'BALANCED' ? 'BALANCED' : 'SEQUENTIAL',
+    autoOverflowToNextSection: obj.autoOverflowToNextSection !== false,
+    autoRolloverByGrades: obj.autoRolloverByGrades !== false,
+    autoRolloverPassThreshold:
+      typeof obj.autoRolloverPassThreshold === 'number' &&
+      obj.autoRolloverPassThreshold >= 0 &&
+      obj.autoRolloverPassThreshold <= 100
+        ? obj.autoRolloverPassThreshold
+        : 50,
   };
 }
 

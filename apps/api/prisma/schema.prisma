@@ -259,6 +259,7 @@ model Classroom {
   academicYearId      String
   gradeId             String
   name                String
+  capacity            Int?
   homeroomTeacherId   String?
   homeroomTeacherName String?
   periodsJson         String? @db.Text

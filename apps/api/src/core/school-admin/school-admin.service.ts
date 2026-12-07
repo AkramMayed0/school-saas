@@ -32,6 +32,7 @@ import { serializeCsv } from '../common/csv.util';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  AutoAssignClassroomsDto,
   BulkImportStudentsDto,
   CreateAcademicYearDto,
   CreateClassroomDto,
@@ -667,6 +668,7 @@ export class SchoolAdminService {
     });
     const enrollmentConfig = normalizeEnrollmentConfig(school?.enrollmentConfig);
     const rolloverTargetStatus = enrollmentConfig.rolloverTargetStatus as StudentStatus;
+    const { config: policy } = await this.getStudentPolicy(schoolId);
     const now = new Date();
     const holdSet = new Set(dto.holdStudentIds ?? []);
     const withdrawnSet = new Set(dto.withdrawnStudentIds ?? []);
@@ -699,6 +701,11 @@ export class SchoolAdminService {
       const oldToNewRoom = new Map<string, string>();
       const byGradeAndName = new Map<string, string>();
       const firstRoomByGrade = new Map<string, string>();
+      const roomsByGrade = new Map<
+        string,
+        Array<{ id: string; name: string; capacity: number | null }>
+      >();
+      const newRoomCounts = new Map<string, number>();
 
       if (copyClassrooms) {
         for (const room of sourceClassrooms) {
@@ -708,6 +715,7 @@ export class SchoolAdminService {
               academicYearId: newYear.id,
               gradeId: room.gradeId,
               name: room.name,
+              capacity: room.capacity,
               homeroomTeacherId: room.homeroomTeacherId,
               homeroomTeacherName: room.homeroomTeacherName,
               periodsJson: room.periodsJson,
@@ -718,6 +726,10 @@ export class SchoolAdminService {
           if (!firstRoomByGrade.has(room.gradeId)) {
             firstRoomByGrade.set(room.gradeId, created.id);
           }
+          const list = roomsByGrade.get(room.gradeId) || [];
+          list.push({ id: created.id, name: created.name, capacity: created.capacity });
+          roomsByGrade.set(room.gradeId, list);
+          newRoomCounts.set(created.id, 0);
         }
       }
 
@@ -844,10 +856,36 @@ export class SchoolAdminService {
             });
             graduatedCount++;
           } else {
-            const targetRoomId =
+            const preferredRoomId =
               byGradeAndName.get(`${nextGrade.id}::${st.classroom.name}`) ??
               firstRoomByGrade.get(nextGrade.id) ??
               null;
+            const gradeRooms = roomsByGrade.get(nextGrade.id) || [];
+            let targetRoomId = preferredRoomId;
+
+            if (targetRoomId && policy.autoOverflowToNextSection && gradeRooms.length > 0) {
+              const prefRoom = gradeRooms.find((r) => r.id === targetRoomId);
+              const prefCap = prefRoom?.capacity ?? policy.defaultClassroomCapacity;
+              const prefCount = newRoomCounts.get(targetRoomId) ?? 0;
+
+              if (prefCount >= prefCap || policy.autoAssignSectionStrategy === 'BALANCED') {
+                const available = gradeRooms.filter(
+                  (r) => (newRoomCounts.get(r.id) ?? 0) < (r.capacity ?? policy.defaultClassroomCapacity),
+                );
+                if (available.length > 0) {
+                  if (policy.autoAssignSectionStrategy === 'BALANCED') {
+                    available.sort(
+                      (a, b) => (newRoomCounts.get(a.id) ?? 0) - (newRoomCounts.get(b.id) ?? 0),
+                    );
+                  }
+                  targetRoomId = available[0].id;
+                }
+              }
+            }
+
+            if (targetRoomId) {
+              newRoomCounts.set(targetRoomId, (newRoomCounts.get(targetRoomId) ?? 0) + 1);
+            }
 
             await tx.studentProfile.update({
               where: { id: st.id },
@@ -893,6 +931,253 @@ export class SchoolAdminService {
     });
   }
 
+  async previewRolloverByGrades(schoolId: string, sourceYearId: string) {
+    const [school, sourceClassrooms] = await Promise.all([
+      this.prisma.school.findUnique({
+        where: { id: schoolId },
+        select: { studentPolicyConfig: true },
+      }),
+      this.prisma.classroom.findMany({
+        where: { schoolId, academicYearId: sourceYearId },
+        include: { grade: true },
+      }),
+    ]);
+
+    const policy = normalizeStudentPolicyConfig(school?.studentPolicyConfig);
+    const roomIds = sourceClassrooms.map((c) => c.id);
+    if (roomIds.length === 0) {
+      return {
+        threshold: policy.autoRolloverPassThreshold,
+        autoRolloverByGrades: policy.autoRolloverByGrades,
+        students: [],
+      };
+    }
+
+    const students = await this.prisma.studentProfile.findMany({
+      where: {
+        schoolId,
+        status: { in: [StudentStatus.ACTIVE, StudentStatus.CONFIRMED] },
+        classroomId: { in: roomIds },
+      },
+      include: {
+        user: { select: { fullName: true } },
+        classroom: { include: { grade: true } },
+        examGrades: { select: { score: true, maxScore: true } },
+      },
+    });
+
+    const items = students.map((st) => {
+      const grades = st.examGrades || [];
+      let averagePercent: number | null = null;
+      if (grades.length > 0) {
+        const sumScore = grades.reduce((s, g) => s + Number(g.score || 0), 0);
+        const sumMax = grades.reduce((s, g) => s + Number(g.maxScore || 0), 0);
+        if (sumMax > 0) {
+          averagePercent = Math.round((sumScore / sumMax) * 1000) / 10;
+        }
+      }
+
+      let suggestedDecision: 'PROMOTED' | 'REPEATING' | 'SUPPLEMENTARY' = 'PROMOTED';
+      if (policy.autoRolloverByGrades && averagePercent !== null) {
+        if (averagePercent < policy.autoRolloverPassThreshold) {
+          suggestedDecision =
+            averagePercent >= policy.autoRolloverPassThreshold - 10
+              ? 'SUPPLEMENTARY'
+              : 'REPEATING';
+        }
+      }
+
+      return {
+        studentProfileId: st.id,
+        fullName: st.user.fullName,
+        classroomId: st.classroomId,
+        classroomName: st.classroom?.name || '',
+        gradeName: st.classroom?.grade.name || '',
+        gradesCount: grades.length,
+        averagePercent,
+        suggestedDecision,
+      };
+    });
+
+    return {
+      threshold: policy.autoRolloverPassThreshold,
+      autoRolloverByGrades: policy.autoRolloverByGrades,
+      students: items,
+    };
+  }
+
+  private async resolveAvailableClassroomId(params: {
+    schoolId: string;
+    preferredClassroomId?: string | null;
+    gradeId?: string;
+    academicYearId?: string;
+    allowOverflow?: boolean;
+  }): Promise<{
+    classroomId: string | null;
+    overflowed: boolean;
+    classroomName: string | null;
+  }> {
+    const { schoolId, preferredClassroomId, gradeId, academicYearId, allowOverflow = true } = params;
+
+    const school = await this.prisma.school.findUnique({
+      where: { id: schoolId },
+      select: { studentPolicyConfig: true },
+    });
+    const policy = normalizeStudentPolicyConfig(school?.studentPolicyConfig);
+
+    let targetGradeId = gradeId;
+    let targetYearId = academicYearId;
+    let preferredRoom: {
+      id: string;
+      name: string;
+      gradeId: string;
+      academicYearId: string;
+      capacity: number | null;
+      _count: { students: number };
+    } | null = null;
+
+    if (preferredClassroomId) {
+      preferredRoom = await this.prisma.classroom.findFirst({
+        where: { id: preferredClassroomId, schoolId },
+        include: { _count: { select: { students: true } } },
+      });
+      if (!preferredRoom) {
+        throw new BadRequestException('Invalid classroomId for this school');
+      }
+      targetGradeId = preferredRoom.gradeId;
+      targetYearId = preferredRoom.academicYearId;
+
+      const prefCap = preferredRoom.capacity ?? policy.defaultClassroomCapacity;
+      if (
+        !allowOverflow ||
+        !policy.autoOverflowToNextSection ||
+        preferredRoom._count.students < prefCap
+      ) {
+        return {
+          classroomId: preferredRoom.id,
+          overflowed: false,
+          classroomName: preferredRoom.name,
+        };
+      }
+    }
+
+    if (!targetGradeId) {
+      return { classroomId: preferredClassroomId || null, overflowed: false, classroomName: null };
+    }
+
+    if (!targetYearId) {
+      const currentYear = await this.prisma.academicYear.findFirst({
+        where: { schoolId, isCurrent: true },
+        select: { id: true },
+      });
+      targetYearId = currentYear?.id;
+    }
+
+    const siblings = await this.prisma.classroom.findMany({
+      where: {
+        schoolId,
+        gradeId: targetGradeId,
+        ...(targetYearId ? { academicYearId: targetYearId } : {}),
+      },
+      include: { _count: { select: { students: true } } },
+      orderBy: { name: 'asc' },
+    });
+
+    if (siblings.length === 0) {
+      return {
+        classroomId: preferredRoom?.id || null,
+        overflowed: false,
+        classroomName: preferredRoom?.name || null,
+      };
+    }
+
+    const available = siblings.filter(
+      (r) => r._count.students < (r.capacity ?? policy.defaultClassroomCapacity),
+    );
+
+    let chosen = siblings[0];
+    if (available.length > 0) {
+      if (policy.autoAssignSectionStrategy === 'BALANCED') {
+        available.sort((a, b) => a._count.students - b._count.students);
+      }
+      chosen = available[0];
+    } else {
+      const sorted = [...siblings].sort((a, b) => a._count.students - b._count.students);
+      chosen = sorted[0];
+    }
+
+    return {
+      classroomId: chosen.id,
+      overflowed: Boolean(preferredRoom && chosen.id !== preferredRoom.id),
+      classroomName: chosen.name,
+    };
+  }
+
+  async autoAssignUnassignedStudents(schoolId: string, dto: AutoAssignClassroomsDto) {
+    const [school, currentYear] = await Promise.all([
+      this.prisma.school.findUnique({
+        where: { id: schoolId },
+        select: { studentPolicyConfig: true },
+      }),
+      this.prisma.academicYear.findFirst({
+        where: { schoolId, ...(dto.academicYearId ? { id: dto.academicYearId } : { isCurrent: true }) },
+      }),
+    ]);
+
+    if (!currentYear) {
+      throw new BadRequestException('No active academic year found for auto-assignment');
+    }
+
+    const policy = normalizeStudentPolicyConfig(school?.studentPolicyConfig);
+    const targetRooms = await this.prisma.classroom.findMany({
+      where: {
+        schoolId,
+        academicYearId: currentYear.id,
+        ...(dto.gradeId ? { gradeId: dto.gradeId } : {}),
+      },
+      include: { _count: { select: { students: true } } },
+      orderBy: { name: 'asc' },
+    });
+
+    if (targetRooms.length === 0) {
+      return { assignedCount: 0, message: 'No classrooms available in target scope' };
+    }
+
+    const unassigned = await this.prisma.studentProfile.findMany({
+      where: {
+        schoolId,
+        classroomId: null,
+        status: { in: [StudentStatus.ACTIVE, StudentStatus.CONFIRMED] },
+      },
+      orderBy: { id: 'asc' },
+    });
+
+    const roomCounts = new Map<string, number>(
+      targetRooms.map((r) => [r.id, r._count.students]),
+    );
+    let assignedCount = 0;
+
+    for (const st of unassigned) {
+      const available = targetRooms.filter(
+        (r) => (roomCounts.get(r.id) ?? 0) < (r.capacity ?? policy.defaultClassroomCapacity),
+      );
+      if (available.length === 0) break;
+
+      if (policy.autoAssignSectionStrategy === 'BALANCED') {
+        available.sort((a, b) => (roomCounts.get(a.id) ?? 0) - (roomCounts.get(b.id) ?? 0));
+      }
+      const chosen = available[0];
+      await this.prisma.studentProfile.update({
+        where: { id: st.id },
+        data: { classroomId: chosen.id },
+      });
+      roomCounts.set(chosen.id, (roomCounts.get(chosen.id) ?? 0) + 1);
+      assignedCount++;
+    }
+
+    return { assignedCount };
+  }
+
   async createGrade(schoolId: string, dto: CreateGradeDto) {
     return this.prisma.grade.create({
       data: {
@@ -919,6 +1204,7 @@ export class SchoolAdminService {
         name: dto.name.trim(),
         gradeId: dto.gradeId,
         academicYearId: dto.academicYearId,
+        capacity: dto.capacity ?? null,
         homeroomTeacherId: dto.homeroomTeacherId || null,
         homeroomTeacherName: dto.homeroomTeacherName?.trim() || null,
       },
@@ -942,6 +1228,7 @@ export class SchoolAdminService {
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.gradeId !== undefined ? { gradeId: dto.gradeId } : {}),
+        ...(dto.capacity !== undefined ? { capacity: dto.capacity } : {}),
         ...(dto.homeroomTeacherId !== undefined
           ? { homeroomTeacherId: dto.homeroomTeacherId || null }
           : {}),
@@ -1349,13 +1636,15 @@ export class SchoolAdminService {
       throw new NotFoundException('School not found');
     }
 
-    if (dto.classroomId) {
-      const classroom = await this.prisma.classroom.findFirst({
-        where: { id: dto.classroomId, schoolId },
+    let resolvedClassroomId: string | null = dto.classroomId || null;
+    if (dto.classroomId || dto.gradeId) {
+      const resolved = await this.resolveAvailableClassroomId({
+        schoolId,
+        preferredClassroomId: dto.classroomId,
+        gradeId: dto.gradeId,
+        allowOverflow: true,
       });
-      if (!classroom) {
-        throw new BadRequestException('Invalid classroomId for this school');
-      }
+      resolvedClassroomId = resolved.classroomId;
     }
 
     await this.customFieldsService.validateRequiredCoreOverrides(
@@ -1423,7 +1712,7 @@ export class SchoolAdminService {
           schoolId,
           userId: user.id,
           academicCode,
-          classroomId: dto.classroomId || null,
+          classroomId: resolvedClassroomId,
           parentInviteCode,
           inviteMaxUses: dto.inviteMaxUses ?? 2,
           initialPassword: null,
@@ -1540,12 +1829,17 @@ export class SchoolAdminService {
     actorUserId?: string,
     actorRoles: SchoolRole[] = [SchoolRole.SCHOOL_ADMIN],
   ) {
+    let targetClassroomId = dto.classroomId;
+    let overflowedToClassroomName: string | null = null;
     if (dto.classroomId) {
-      const classroom = await this.prisma.classroom.findFirst({
-        where: { id: dto.classroomId, schoolId },
+      const resolved = await this.resolveAvailableClassroomId({
+        schoolId,
+        preferredClassroomId: dto.classroomId,
+        allowOverflow: dto.allowOverflow !== false,
       });
-      if (!classroom) {
-        throw new BadRequestException('Invalid classroomId for this school');
+      targetClassroomId = resolved.classroomId;
+      if (resolved.overflowed) {
+        overflowedToClassroomName = resolved.classroomName;
       }
     }
 
@@ -1642,7 +1936,7 @@ export class SchoolAdminService {
       return tx.studentProfile.update({
         where: { id: studentProfileId },
         data: {
-          ...(dto.classroomId !== undefined ? { classroomId: dto.classroomId } : {}),
+          ...(targetClassroomId !== undefined ? { classroomId: targetClassroomId } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
           ...(dto.graduatedYear !== undefined
             ? { graduatedYear: dto.graduatedYear?.trim() || null }
@@ -1705,7 +1999,10 @@ export class SchoolAdminService {
     }
 
     const { initialPassword: _omitInitialPassword, ...safeUpdated } = updated;
-    return safeUpdated;
+    return {
+      ...safeUpdated,
+      ...(overflowedToClassroomName ? { overflowedToClassroomName } : {}),
+    };
   }
 
   async updateStudentLifecycle(

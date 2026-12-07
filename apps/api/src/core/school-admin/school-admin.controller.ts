@@ -23,6 +23,7 @@ import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RateLimit, RateLimitGuard } from '../guards/rate-limit.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import {
+  AutoAssignClassroomsDto,
   BulkImportStudentsDto,
   CreateAcademicYearDto,
   CreateClassroomDto,
@@ -170,6 +171,22 @@ export class SchoolAdminController {
     @Body() dto: RolloverAcademicYearDto,
   ) {
     return this.schoolAdminService.rolloverAcademicYear(req.schoolId, dto);
+  }
+
+  @Get('academic-years/:id/rollover-preview')
+  previewRolloverByGrades(
+    @Req() req: { schoolId: string },
+    @Param('id') id: string,
+  ) {
+    return this.schoolAdminService.previewRolloverByGrades(req.schoolId, id);
+  }
+
+  @Post('classrooms/auto-assign')
+  autoAssignUnassignedStudents(
+    @Req() req: { schoolId: string },
+    @Body() dto: AutoAssignClassroomsDto,
+  ) {
+    return this.schoolAdminService.autoAssignUnassignedStudents(req.schoolId, dto);
   }
 
   @Post('grades')

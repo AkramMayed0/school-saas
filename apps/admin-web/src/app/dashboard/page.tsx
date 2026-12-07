@@ -27,6 +27,7 @@ import {
   Shield,
   SlidersHorizontal,
   Upload,
+  UserPlus,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -123,6 +124,7 @@ import { EnrollmentPolicyPanel } from '@/components/features/settings/Enrollment
 import { GradesCertificatesPanel } from '@/components/features/modules/GradesCertificatesPanel';
 import { RolesTreePanel } from '@/components/features/roles/RolesTreePanel';
 import { MyStudentsPanel } from '@/components/features/modules/MyStudentsPanel';
+import { StudentRegistrationPanel } from '@/components/features/students/StudentRegistrationPanel';
 
 type Tab =
   | 'overview'
@@ -130,6 +132,7 @@ type Tab =
   | 'timetable'
   | 'staff'
   | 'students'
+  | 'student_registration'
   | 'my_students'
   | 'parents'
   | 'groups'
@@ -242,6 +245,8 @@ export default function SchoolDashboardPage() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [schoolId, setSchoolId] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
+  const [academicViewMode, setAcademicViewMode] = useState<'structure' | 'drag-assign'>('structure');
+  const [assignmentBoardMode, setAssignmentBoardMode] = useState<'students' | 'staff'>('students');
   const [unsavedCustomization, setUnsavedCustomization] = useState(false);
   const [studentPolicy, setStudentPolicy] = useState<SchoolStudentPolicyConfig>(DEFAULT_STUDENT_POLICY_CONFIG);
   const [loading, setLoading] = useState(true);
@@ -341,7 +346,11 @@ export default function SchoolDashboardPage() {
       try {
         const [ov, st, sf, pr, al, cfSchema, policyRes] = await Promise.all([
           apiFetch<OverviewData>('/school-admin/overview', { schoolId: sid }),
-          apiFetch<StudentItem[]>('/school-admin/students', { schoolId: sid }),
+          manageAllowed || userPermissions.includes('students.view')
+            ? apiFetch<StudentItem[]>('/school-admin/students', { schoolId: sid }).catch(
+                () => [] as StudentItem[],
+              )
+            : Promise.resolve([] as StudentItem[]),
           manageAllowed
             ? apiFetch<StaffMemberItem[]>('/school-admin/staff', { schoolId: sid })
             : Promise.resolve([] as StaffMemberItem[]),
@@ -651,25 +660,28 @@ export default function SchoolDashboardPage() {
         ...(hasPerm('staff.view') || hasPerm('staff.manage')
           ? [{ id: 'staff', label: isAr ? 'المعلمون والموظفون' : 'Staff & Faculty', icon: Users, badge: staff.length }]
           : []),
-        ...(hasPerm('students.view')
+        ...(hasPerm('students.view') && !isTeacher
           ? [{
               id: 'students',
-              label: isTeacher ? (isAr ? 'طلابي' : 'My Students') : isAr ? 'الطلاب' : 'Students',
+              label: isAr ? 'الطلاب' : 'Students',
               icon: BookOpen,
               badge: students.length,
             }]
           : []),
-        {
-          id: 'my_students',
-          label: canManageSchool || isSupervisor
-            ? isAr
-              ? 'إسناد المعلمين وطلابي'
-              : 'Teacher Assignments'
-            : isAr
-              ? 'فصولي وموادي'
-              : 'My Classes & Subjects',
-          icon: Users,
-        },
+        ...(hasPerm('students.create')
+          ? [{
+              id: 'student_registration',
+              label: isAr ? 'تسجيل طالب' : 'Register Student',
+              icon: UserPlus,
+            }]
+          : []),
+        ...(isTeacher || isSupervisor
+          ? [{
+              id: 'my_students',
+              label: isAr ? 'فصولي وموادي' : 'My Classes & Subjects',
+              icon: Users,
+            }]
+          : []),
         ...(hasPerm('parents.view') || hasPerm('parents.manage')
           ? [{ id: 'parents', label: isAr ? 'أولياء الأمور' : 'Parents', icon: Users, badge: parents.length }]
           : []),
@@ -852,6 +864,8 @@ export default function SchoolDashboardPage() {
                 studentPolicy={studentPolicy}
                 students={students}
                 activeModules={activeModules}
+                initialViewMode={academicViewMode}
+                initialBoardMode={assignmentBoardMode}
                 locale={locale}
                 onRefresh={() => loadAll(schoolId, Boolean(hasGroupsModule))}
                 onSelectStudent={(studentProfileId) => {
@@ -873,6 +887,11 @@ export default function SchoolDashboardPage() {
                 classrooms={overview.classrooms}
                 locale={locale}
                 onRefresh={() => loadAll(schoolId, Boolean(hasGroupsModule))}
+                onOpenDragAssign={() => {
+                  setAssignmentBoardMode('staff');
+                  setAcademicViewMode('drag-assign');
+                  setTab('academic');
+                }}
               />
             )}
 
@@ -904,6 +923,17 @@ export default function SchoolDashboardPage() {
                       >
                         <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
                         <span>{isAr ? 'استيراد جماعي (CSV)' : 'Bulk Import'}</span>
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setAssignmentBoardMode('students');
+                          setAcademicViewMode('drag-assign');
+                          setTab('academic');
+                        }}
+                      >
+                        <span>{isAr ? 'تسكين الفصول (سحب وإفلات)' : 'Drag & Drop to Class'}</span>
                       </Button>
                     </>
                   )}
@@ -1284,6 +1314,23 @@ export default function SchoolDashboardPage() {
                 <span role="status">{directory.page} / {Math.ceil(directory.total / directory.limit)} · {directory.total} {isAr ? 'طالب' : 'students'}</span>
                 <Button type="button" variant="secondary" size="sm" disabled={directoryLoading || directoryPage * directory.limit >= directory.total} onClick={() => setDirectoryPage((page) => page + 1)}>{isAr ? 'التالي' : 'Next'}</Button>
               </nav>
+            )}
+
+            {tab === 'student_registration' && overview && (
+              <StudentRegistrationPanel
+                schoolId={schoolId}
+                grades={overview.grades}
+                classrooms={overview.classrooms}
+                customFieldDefs={studentFieldDefs}
+                fieldOverrides={studentFieldOverrides}
+                studentPolicy={studentPolicy}
+                locale={locale}
+                onCreated={async () => {
+                  if (hasPerm('students.view')) {
+                    await loadAll(schoolId, Boolean(hasGroupsModule));
+                  }
+                }}
+              />
             )}
 
             {tab === 'my_students' && overview && (

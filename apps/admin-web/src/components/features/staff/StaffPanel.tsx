@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Download, Plus, Search } from 'lucide-react';
+import { Download, GripVertical, Plus, Search } from 'lucide-react';
 import { exportToCsv } from '@/lib/csv';
 import { Locale } from '@/lib/design-tokens';
 import { Badge, Button, EmptyState, Input, PageHeader, Surface } from '@/components/ui';
@@ -22,6 +22,7 @@ export function StaffPanel({
   classrooms,
   locale,
   onRefresh,
+  onOpenDragAssign,
 }: {
   schoolId: string;
   staff: StaffMemberItem[];
@@ -34,6 +35,7 @@ export function StaffPanel({
   }[];
   locale: Locale;
   onRefresh: () => Promise<void>;
+  onOpenDragAssign?: () => void;
 }) {
   const isAr = locale === 'ar';
   const [search, setSearch] = useState('');
@@ -146,6 +148,12 @@ export function StaffPanel({
             <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>{isAr ? 'إضافة موظف' : 'Add Staff'}</span>
           </Button>
+          {onOpenDragAssign && (
+            <Button size="sm" variant="secondary" onClick={onOpenDragAssign}>
+              <GripVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{isAr ? 'توزيع على الفصول (سحب وإفلات)' : 'Drag & Drop Assign'}</span>
+            </Button>
+          )}
           <Button
             size="sm"
             variant="secondary"
