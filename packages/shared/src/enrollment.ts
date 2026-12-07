@@ -6,7 +6,11 @@ export type StudentLifecycleStatus =
   | 'INACTIVE'
   | 'TRANSFERRED'
   | 'GRADUATED'
-  | 'ARCHIVED';
+  | 'ARCHIVED'
+  | 'WITHDRAWN'
+  | 'ON_HOLD'
+  | 'REPEATING'
+  | 'SUPPLEMENTARY';
 
 export type StudentExitReason =
   | 'TRANSFERRED'
@@ -101,6 +105,10 @@ export const STUDENT_STATUS_META: Record<
   TRANSFERRED: { ar: 'منقول', en: 'Transferred', tone: 'neutral' },
   GRADUATED: { ar: 'متخرج', en: 'Graduated', tone: 'accent' },
   ARCHIVED: { ar: 'مؤرشف', en: 'Archived', tone: 'neutral' },
+  WITHDRAWN: { ar: 'منسحب / مختفي', en: 'Withdrawn', tone: 'danger' },
+  ON_HOLD: { ar: 'متوقف / معلق', en: 'On Hold', tone: 'neutral' },
+  REPEATING: { ar: 'باقي للإعادة', en: 'Repeating', tone: 'neutral' },
+  SUPPLEMENTARY: { ar: 'راسب / ملحق', en: 'Supplementary', tone: 'danger' },
 };
 
 export const EXIT_REASON_OPTIONS: Array<{

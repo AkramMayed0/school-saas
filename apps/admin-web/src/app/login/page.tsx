@@ -52,7 +52,13 @@ export default function LoginPage() {
         body: JSON.stringify({ username, password }),
       });
       saveSession(data);
-      router.push(data.user.isSuperAdmin ? '/super-admin' : '/dashboard');
+      router.push(
+        data.user.isSuperAdmin
+          ? '/super-admin'
+          : data.user.isMinistryAdmin
+            ? '/ministry'
+            : '/dashboard',
+      );
     } catch (err) {
       setError(
         err instanceof Error
@@ -237,6 +243,19 @@ export default function LoginPage() {
                   {isAr ? 'المعلم' : 'Teacher'}
                 </span>
                 <span className="font-mono text-academic-muted">khaled_math</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUsername('ministry_officer');
+                  setPassword('ministry123456');
+                }}
+                className="px-2.5 py-1.5 text-[11px] rounded-[4px] border border-academic-border bg-academic-bg hover:bg-academic-selected text-academic-text text-start transition-colors duration-150"
+              >
+                <span className="block font-medium">
+                  {isAr ? 'وزارة التربية والتعليم' : 'Ministry of Education'}
+                </span>
+                <span className="font-mono text-academic-muted">ministry_officer</span>
               </button>
             </div>
           </div>

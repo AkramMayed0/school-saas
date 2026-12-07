@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
@@ -8,6 +8,8 @@ import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import {
   CreateBulkInvoiceDto,
+  CreateExitPledgeDto,
+  CreateInstallmentsDto,
   CreateInvoiceDto,
   RecordPaymentDto,
   UpdateInvoiceDto,
@@ -96,5 +98,47 @@ export class FinanceController {
       user.userId,
       dto,
     );
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Post('invoices/installments')
+  createInstallments(
+    @Req() req: { schoolId: string },
+    @Body() dto: CreateInstallmentsDto,
+  ) {
+    return this.financeService.createInstallments(req.schoolId, dto);
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @Get('pledges')
+  listPledges(
+    @Req() req: { schoolId: string },
+    @Query('studentProfileId') studentProfileId?: string,
+  ) {
+    return this.financeService.listPledges(req.schoolId, studentProfileId);
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Post('pledges')
+  createPledge(
+    @Req() req: { schoolId: string },
+    @Body() dto: CreateExitPledgeDto,
+  ) {
+    return this.financeService.createPledge(req.schoolId, dto);
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Patch('pledges/:pledgeId/fulfill')
+  fulfillPledge(
+    @Req() req: { schoolId: string },
+    @Param('pledgeId') pledgeId: string,
+  ) {
+    return this.financeService.fulfillPledge(req.schoolId, pledgeId);
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Post('pledges/check-alerts')
+  checkDuePledgeAlerts(@Req() req: { schoolId: string }) {
+    return this.financeService.checkDuePledgeAlerts(req.schoolId);
   }
 }

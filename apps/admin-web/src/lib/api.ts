@@ -1,3 +1,5 @@
+import type { MinistryPermissions } from '@school-saas/shared';
+
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -27,6 +29,9 @@ export interface AuthSession {
     username: string;
     fullName: string;
     isSuperAdmin: boolean;
+    isMinistryAdmin?: boolean;
+    ministryTitle?: string | null;
+    ministryPermissions?: MinistryPermissions;
     mustChangePassword: boolean;
   };
   memberships: UserMembership[];

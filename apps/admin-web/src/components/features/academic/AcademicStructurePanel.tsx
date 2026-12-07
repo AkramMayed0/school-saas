@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { ArrowUpRight, GraduationCap, Pencil, Plus, Trash2, UserCheck, Users } from 'lucide-react';
+import { DEFAULT_STUDENT_POLICY_CONFIG, SchoolStudentPolicyConfig } from '@school-saas/shared';
 import { apiFetch } from '@/lib/api';
 import { Locale } from '@/lib/design-tokens';
 import { toast } from '@/components/ui/Toast';
@@ -31,6 +32,7 @@ export function AcademicStructurePanel({
   staff = [],
   students = [],
   activeModules = [],
+  studentPolicy = DEFAULT_STUDENT_POLICY_CONFIG,
   locale,
   onRefresh,
   onSelectStudent,
@@ -43,6 +45,7 @@ export function AcademicStructurePanel({
   staff?: { id: string; user: { id: string; fullName: string }; roles: { role: string }[] }[];
   students?: ClassroomStudentSummary[];
   activeModules?: string[];
+  studentPolicy?: SchoolStudentPolicyConfig;
   locale: Locale;
   onRefresh: () => Promise<void>;
   onSelectStudent?: (studentId: string) => void;
@@ -65,7 +68,9 @@ export function AcademicStructurePanel({
   const [rolloverNewYearName, setRolloverNewYearName] = useState('');
   const [rolloverCopyRooms, setRolloverCopyRooms] = useState(true);
   const [rolloverPromote, setRolloverPromote] = useState(true);
-  const [repeatIds, setRepeatIds] = useState<string[]>([]);
+  const [rolloverDecisions, setRolloverDecisions] = useState<
+    Record<string, 'PROMOTED' | 'REPEATING' | 'SUPPLEMENTARY' | 'ON_HOLD' | 'WITHDRAWN'>
+  >({});
   const [repeatSearch, setRepeatSearch] = useState('');
   const [repeatClassFilter, setRepeatClassFilter] = useState('');
 
@@ -134,7 +139,7 @@ export function AcademicStructurePanel({
     setRolloverNewYearName('');
     setRolloverCopyRooms(true);
     setRolloverPromote(true);
-    setRepeatIds([]);
+    setRolloverDecisions({});
     setRepeatSearch('');
     setRepeatClassFilter('');
     setShowRolloverModal(true);
@@ -145,11 +150,26 @@ export function AcademicStructurePanel({
     if (!rolloverSourceYearId || !rolloverNewYearName.trim()) return;
     setError('');
     setBusy(true);
+    const repeatStudentIds = Object.entries(rolloverDecisions)
+      .filter(([, v]) => v === 'REPEATING')
+      .map(([id]) => id);
+    const supplementaryStudentIds = Object.entries(rolloverDecisions)
+      .filter(([, v]) => v === 'SUPPLEMENTARY')
+      .map(([id]) => id);
+    const holdStudentIds = Object.entries(rolloverDecisions)
+      .filter(([, v]) => v === 'ON_HOLD')
+      .map(([id]) => id);
+    const withdrawnStudentIds = Object.entries(rolloverDecisions)
+      .filter(([, v]) => v === 'WITHDRAWN')
+      .map(([id]) => id);
     try {
       const res = await apiFetch<{
         classroomsCreated: number;
         promotedCount: number;
         repeatedCount: number;
+        supplementaryCount?: number;
+        holdCount?: number;
+        withdrawnCount?: number;
         graduatedCount: number;
       }>('/school-admin/academic-years/rollover', {
         method: 'POST',
@@ -159,13 +179,16 @@ export function AcademicStructurePanel({
           newYearName: rolloverNewYearName.trim(),
           copyClassrooms: rolloverCopyRooms,
           promoteStudents: rolloverPromote,
-          repeatStudentIds: repeatIds,
+          repeatStudentIds,
+          supplementaryStudentIds,
+          holdStudentIds,
+          withdrawnStudentIds,
         }),
       });
       toast.success(
         isAr
-          ? `تم الترحيل للسنة الجديدة — ترقية: ${res.promotedCount} | تخرج: ${res.graduatedCount} | إعادة: ${res.repeatedCount} | فصول: ${res.classroomsCreated}`
-          : `Rollover complete — Promoted: ${res.promotedCount}, Graduated: ${res.graduatedCount}, Repeated: ${res.repeatedCount}`,
+          ? `تم الترحيل للسنة الجديدة — ترقية: ${res.promotedCount} | تخرج: ${res.graduatedCount} | إعادة: ${res.repeatedCount} | ملحق: ${res.supplementaryCount ?? 0} | معلق: ${res.holdCount ?? 0} | منسحب: ${res.withdrawnCount ?? 0}`
+          : `Rollover complete — Promoted: ${res.promotedCount}, Graduated: ${res.graduatedCount}, Repeated: ${res.repeatedCount}, Supplementary: ${res.supplementaryCount ?? 0}, On Hold: ${res.holdCount ?? 0}, Withdrawn: ${res.withdrawnCount ?? 0}`,
       );
       setShowRolloverModal(false);
       await onRefresh();
@@ -680,29 +703,50 @@ export function AcademicStructurePanel({
               <div className="flex items-center justify-between">
                 <p className="text-[11px] font-medium text-academic-text">
                   {isAr
-                    ? 'استثناء طلاب للإعادة في نفس الصف (اختياري)'
-                    : 'Students repeating same grade (optional)'}
+                    ? 'قرار الترحيل الفردي (ناجح / باقي للإعادة / ملحق / متوقف / منسحب)'
+                    : 'Per-student rollover exceptions (Repeating / Supplementary / Hold / Withdrawn)'}
                 </p>
-                {repeatIds.length > 0 && (
+                {Object.keys(rolloverDecisions).length > 0 && (
                   <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-[3px] bg-amber-50 text-amber-800 border border-amber-200">
-                    {repeatIds.length} {isAr ? 'محدد' : 'selected'}
+                    {Object.keys(rolloverDecisions).length} {isAr ? 'استثناء' : 'exceptions'}
                   </span>
                 )}
               </div>
 
-              {repeatIds.length > 0 && (
+              {Object.keys(rolloverDecisions).length > 0 && (
                 <div className="flex flex-wrap gap-1">
-                  {repeatIds.map((id) => {
+                  {Object.entries(rolloverDecisions).map(([id, decision]) => {
                     const st = students.find((s) => s.id === id);
                     if (!st) return null;
+                    const labelMap: Record<string, string> = isAr
+                      ? {
+                          REPEATING: 'إعادة',
+                          SUPPLEMENTARY: 'ملحق',
+                          ON_HOLD: 'متوقف',
+                          WITHDRAWN: 'منسحب',
+                        }
+                      : {
+                          REPEATING: 'Repeat',
+                          SUPPLEMENTARY: 'Suppl.',
+                          ON_HOLD: 'Hold',
+                          WITHDRAWN: 'Withdrawn',
+                        };
                     return (
                       <button
                         key={id}
                         type="button"
-                        onClick={() => setRepeatIds((prev) => prev.filter((x) => x !== id))}
+                        onClick={() =>
+                          setRolloverDecisions((prev) => {
+                            const next = { ...prev };
+                            delete next[id];
+                            return next;
+                          })
+                        }
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[3px] bg-academic-surface border border-academic-border text-[11px] hover:border-red-300 hover:text-red-700"
                       >
-                        <span>{st.user.fullName}</span>
+                        <span>
+                          {st.user.fullName} ({labelMap[decision] || decision})
+                        </span>
                         <span>✕</span>
                       </button>
                     );
@@ -739,7 +783,7 @@ export function AcademicStructurePanel({
               </div>
 
               {(repeatSearch.trim().length > 0 || repeatClassFilter !== '') ? (
-                <div className="max-h-36 overflow-y-auto divide-y divide-academic-border rounded-[4px] border border-academic-border bg-academic-surface">
+                <div className="max-h-44 overflow-y-auto divide-y divide-academic-border rounded-[4px] border border-academic-border bg-academic-surface">
                   {students
                     .filter((st) => {
                       if (repeatClassFilter && st.classroom?.id !== repeatClassFilter) {
@@ -753,40 +797,85 @@ export function AcademicStructurePanel({
                     })
                     .slice(0, 40)
                     .map((st) => {
-                      const checked = repeatIds.includes(st.id);
+                      const decision = rolloverDecisions[st.id] || 'PROMOTED';
                       return (
-                        <label
+                        <div
                           key={st.id}
-                          className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px] cursor-pointer hover:bg-academic-bg/50"
+                          className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px] hover:bg-academic-bg/50"
                         >
                           <div className="min-w-0">
-                            <span className="font-medium block truncate">{st.user.fullName}</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium block truncate">{st.user.fullName}</span>
+                              {studentPolicy.requireBookingPayment && (
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.2 rounded ${
+                                    st.seatBookedPaid
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-amber-50 text-amber-700'
+                                  }`}
+                                >
+                                  {st.seatBookedPaid
+                                    ? isAr
+                                      ? 'مدفوع الحجز'
+                                      : 'Paid'
+                                    : isAr
+                                      ? 'حجز غير مدفوع'
+                                      : 'Unpaid'}
+                                </span>
+                              )}
+                            </div>
                             {st.classroom && (
                               <span className="text-[10px] text-academic-muted">
                                 {st.classroom.grade.name} — {st.classroom.name}
                               </span>
                             )}
                           </div>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              setRepeatIds((prev) =>
-                                e.target.checked
-                                  ? [...prev, st.id]
-                                  : prev.filter((id) => id !== st.id),
-                              )
-                            }
-                          />
-                        </label>
+                          <Select
+                            value={decision}
+                            onChange={(e) => {
+                              const val = e.target.value as
+                                | 'PROMOTED'
+                                | 'REPEATING'
+                                | 'SUPPLEMENTARY'
+                                | 'ON_HOLD'
+                                | 'WITHDRAWN';
+                              setRolloverDecisions((prev) => {
+                                const next = { ...prev };
+                                if (val === 'PROMOTED') {
+                                  delete next[st.id];
+                                } else {
+                                  next[st.id] = val;
+                                }
+                                return next;
+                              });
+                            }}
+                            className="h-7 text-[11px] w-40"
+                          >
+                            <option value="PROMOTED">
+                              {isAr ? 'ترحيل للصف التالي' : 'Promote'}
+                            </option>
+                            <option value="REPEATING">
+                              {isAr ? 'باقي للإعادة' : 'Repeating'}
+                            </option>
+                            <option value="SUPPLEMENTARY">
+                              {isAr ? 'راسب / ملحق' : 'Supplementary'}
+                            </option>
+                            <option value="ON_HOLD">
+                              {isAr ? 'متوقف / معلق' : 'On Hold'}
+                            </option>
+                            <option value="WITHDRAWN">
+                              {isAr ? 'منسحب / مختفي' : 'Withdrawn'}
+                            </option>
+                          </Select>
+                        </div>
                       );
                     })}
                 </div>
               ) : (
                 <p className="text-[11px] text-academic-muted">
                   {isAr
-                    ? 'اكتب اسم الطالب أو اختر فصلاً لتحديد المعيدين فقط (مثالي للأعداد الكبيرة).'
-                    : 'Search by name or pick a classroom to select repeaters.'}
+                    ? 'اكتب اسم الطالب أو اختر فصلاً لتحديد حالات الاستثناء (إعادة / ملحق / متوقف / منسحب).'
+                    : 'Search by name or pick a classroom to set per-student exceptions.'}
                 </p>
               )}
             </div>

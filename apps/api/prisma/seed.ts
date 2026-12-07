@@ -48,6 +48,7 @@ async function main() {
   await prisma.groupPost.deleteMany();
   await prisma.groupMember.deleteMany();
   await prisma.group.deleteMany();
+  await prisma.teacherSubjectAssignment.deleteMany();
   await prisma.timetableSlot.deleteMany();
   await prisma.subject.deleteMany();
   await prisma.parentStudentLink.deleteMany();
@@ -123,7 +124,7 @@ async function main() {
     });
   }
 
-  // 3. Super Admin
+  // 3. Super Admin & Ministry of Education Officer
   const superAdminHash = await bcrypt.hash('admin123456', 10);
   await prisma.user.create({
     data: {
@@ -131,6 +132,26 @@ async function main() {
       passwordHash: superAdminHash,
       fullName: 'مالك المنصة (Super Admin)',
       isSuperAdmin: true,
+    },
+  });
+
+  const ministryHash = await bcrypt.hash('ministry123456', 10);
+  await prisma.user.create({
+    data: {
+      username: 'ministry_officer',
+      passwordHash: ministryHash,
+      fullName: 'مفتش وزارة التربية والتعليم',
+      isSuperAdmin: false,
+      isMinistryAdmin: true,
+      ministryTitle: 'وزارة التربية والتعليم',
+      ministryPermissions: {
+        canViewSchoolsStats: true,
+        canSearchAllStudents: true,
+        canViewAcademicRecords: true,
+        canViewAttendance: true,
+        canViewFinanceSummary: true,
+        canExportReports: true,
+      },
     },
   });
 
@@ -376,6 +397,17 @@ async function main() {
   }
 
   await prisma.timetableSlot.createMany({ data: timetableRows });
+
+  await prisma.teacherSubjectAssignment.createMany({
+    data: [
+      { schoolId: school.id, teacherUserId: teacher1.id, classroomId: class1A.id, subjectId: mathSub.id },
+      { schoolId: school.id, teacherUserId: teacher1.id, classroomId: class1B.id, subjectId: mathSub.id },
+      { schoolId: school.id, teacherUserId: teacher2.id, classroomId: class1A.id, subjectId: arabicSub.id },
+      { schoolId: school.id, teacherUserId: teacher2.id, classroomId: class2A.id, subjectId: arabicSub.id },
+      { schoolId: school.id, teacherUserId: teacher3.id, classroomId: class1A.id, subjectId: scienceSub.id },
+      { schoolId: school.id, teacherUserId: teacher3.id, classroomId: class1B.id, subjectId: scienceSub.id },
+    ],
+  });
 
   // 8. Students (6 students including siblings across classrooms) & Parents (3 parents)
   async function createStudent(opts: {

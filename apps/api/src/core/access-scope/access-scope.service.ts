@@ -111,7 +111,7 @@ export class AccessScopeService {
         where: { id: userId },
         select: { fullName: true },
       });
-      const [homerooms, slotRooms] = await Promise.all([
+      const [homerooms, slotRooms, assignedRooms] = await Promise.all([
         this.prisma.classroom.findMany({
           where: { schoolId, homeroomTeacherId: userId },
           select: { id: true },
@@ -126,9 +126,14 @@ export class AccessScopeService {
           },
           select: { classroomId: true },
         }),
+        this.prisma.teacherSubjectAssignment.findMany({
+          where: { schoolId, teacherUserId: userId },
+          select: { classroomId: true },
+        }),
       ]);
       for (const r of homerooms) ids.add(r.id);
       for (const s of slotRooms) ids.add(s.classroomId);
+      for (const a of assignedRooms) ids.add(a.classroomId);
     }
 
     return Array.from(ids);
@@ -363,19 +368,30 @@ export class AccessScopeService {
       select: { fullName: true },
     });
 
-    const slots = await this.prisma.timetableSlot.findMany({
-      where: {
-        schoolId,
-        classroomId,
-        OR: [
-          { teacherUserId: userId },
-          ...(user?.fullName ? [{ teacherName: user.fullName }] : []),
-        ],
-      },
-      include: { subject: { select: { name: true } } },
-    });
+    const [slots, directAssignments] = await Promise.all([
+      this.prisma.timetableSlot.findMany({
+        where: {
+          schoolId,
+          classroomId,
+          OR: [
+            { teacherUserId: userId },
+            ...(user?.fullName ? [{ teacherName: user.fullName }] : []),
+          ],
+        },
+        include: { subject: { select: { name: true } } },
+      }),
+      this.prisma.teacherSubjectAssignment.findMany({
+        where: { schoolId, classroomId, teacherUserId: userId },
+        include: { subject: { select: { name: true } } },
+      }),
+    ]);
 
-    return Array.from(new Set(slots.map((s) => s.subject.name)));
+    return Array.from(
+      new Set([
+        ...slots.map((s) => s.subject.name),
+        ...directAssignments.map((a) => a.subject.name),
+      ]),
+    );
   }
 
   async assertCanGradeSubject(

@@ -234,9 +234,32 @@ export function Drawer({
   footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const closeRef = React.useRef(onClose);
+  React.useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open]);
+
   if (!open) return null;
   return (
-    <div className="fixed inset-0 !mt-0 z-50 flex justify-end bg-black/25">
+    <div
+      className="fixed inset-0 !mt-0 z-50 flex justify-end bg-black/25"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
       <div
         className={`w-full ${maxWidthClass} bg-academic-surface h-full border-s border-academic-border flex flex-col`}
       >

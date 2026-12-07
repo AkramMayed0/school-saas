@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { CustomFieldEntity, SchoolRole } from '@prisma/client';
+import { normalizeMinistryPermissions } from '@school-saas/shared';
 import * as bcrypt from 'bcryptjs';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { resolveEffectivePermissions } from '../roles/custom-roles.service';
@@ -271,6 +272,9 @@ export class AuthService {
         username: true,
         fullName: true,
         isSuperAdmin: true,
+        isMinistryAdmin: true,
+        ministryTitle: true,
+        ministryPermissions: true,
         mustChangePassword: true,
         memberships: {
           where: { isActive: true, school: { isActive: true } },
@@ -399,6 +403,11 @@ export class AuthService {
         username: user.username,
         fullName: user.fullName,
         isSuperAdmin: user.isSuperAdmin,
+        isMinistryAdmin: user.isMinistryAdmin,
+        ministryTitle: user.ministryTitle,
+        ministryPermissions: user.isMinistryAdmin
+          ? normalizeMinistryPermissions(user.ministryPermissions)
+          : undefined,
         mustChangePassword: user.mustChangePassword,
       },
       memberships,

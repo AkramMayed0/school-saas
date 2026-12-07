@@ -5,6 +5,9 @@ import { Check, Copy } from 'lucide-react';
 import {
   SchoolEnrollmentConfig,
   StudentLifecycleStatus,
+  DEFAULT_STUDENT_POLICY_CONFIG,
+  SchoolStudentPolicyConfig,
+  StudentScholarshipInfo,
 } from '@school-saas/shared';
 import { apiFetch } from '@/lib/api';
 import { Locale } from '@/lib/design-tokens';
@@ -22,6 +25,7 @@ export function AddStudentDrawer({
   classrooms,
   customFieldDefs = [],
   fieldOverrides = [],
+  studentPolicy = DEFAULT_STUDENT_POLICY_CONFIG,
   locale,
   onClose,
   onCreated,
@@ -31,6 +35,7 @@ export function AddStudentDrawer({
   classrooms: { id: string; name: string; grade: { name: string } }[];
   customFieldDefs?: CustomFieldDefinition[];
   fieldOverrides?: SchoolFieldOverride[];
+  studentPolicy?: SchoolStudentPolicyConfig;
   locale: Locale;
   onClose: () => void;
   onCreated: () => Promise<void>;
@@ -38,6 +43,21 @@ export function AddStudentDrawer({
   const isAr = locale === 'ar';
   const [fullName, setFullName] = useState('');
   const [academicCode, setAcademicCode] = useState('');
+  const [enrollmentNumber, setEnrollmentNumber] = useState('');
+  const [genderTrack, setGenderTrack] = useState<'BOYS' | 'GIRLS'>('BOYS');
+  const [studyMode, setStudyMode] = useState<'REGULAR' | 'HOMESCHOOL'>('REGULAR');
+  const [enrollmentType, setEnrollmentType] = useState<'NEW' | 'TRANSFERRED' | 'REPEATING'>('NEW');
+  const [seatBookedPaid, setSeatBookedPaid] = useState(false);
+  const [registrationFeeAmount, setRegistrationFeeAmount] = useState(
+    String(studentPolicy.defaultRegistrationFee ?? 0),
+  );
+  const [hasScholarship, setHasScholarship] = useState(false);
+  const [schName, setSchName] = useState('');
+  const [schType, setSchType] = useState('تفوق دراسي');
+  const [schDiscount, setSchDiscount] = useState('50');
+  const [schMinGrade, setSchMinGrade] = useState('90');
+  const [schRequestedTrack, setSchRequestedTrack] = useState('');
+  const [schNotes, setSchNotes] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [district, setDistrict] = useState('');
   const [address, setAddress] = useState('');
@@ -95,12 +115,32 @@ export function AddStudentDrawer({
     setError('');
     setLoading(true);
     try {
+      const scholarshipJson: StudentScholarshipInfo | undefined =
+        studentPolicy.enableScholarships && hasScholarship
+          ? {
+              isActive: true,
+              name: schName.trim() || schType,
+              type: schType,
+              discountPercent: Number(schDiscount) || 0,
+              minRequiredGrade: Number(schMinGrade) || 0,
+              requestedTrack: schRequestedTrack.trim() || undefined,
+              notes: schNotes.trim() || undefined,
+            }
+          : undefined;
+
       const res = await apiFetch<NonNullable<typeof createdResult>>('/school-admin/students', {
         method: 'POST',
         schoolId,
         body: JSON.stringify({
           fullName,
           academicCode: academicCode.trim() || undefined,
+          enrollmentNumber: studentPolicy.enableEnrollmentNumber ? enrollmentNumber.trim() || undefined : undefined,
+          genderTrack: studentPolicy.enableGenderTrack ? genderTrack : undefined,
+          studyMode: studentPolicy.enableHomeschoolMode ? studyMode : undefined,
+          enrollmentType: studentPolicy.enableEnrollmentType ? enrollmentType : undefined,
+          seatBookedPaid,
+          registrationFeeAmount: Number(registrationFeeAmount) > 0 ? Number(registrationFeeAmount) : undefined,
+          scholarshipJson,
           birthDate: birthDate.trim() || undefined,
           district: district.trim() || undefined,
           address: address.trim() || undefined,
@@ -119,6 +159,11 @@ export function AddStudentDrawer({
       setCreatedResult(res);
       setFullName('');
       setAcademicCode('');
+      setEnrollmentNumber('');
+      setHasScholarship(false);
+      setSchName('');
+      setSchRequestedTrack('');
+      setSchNotes('');
       setBirthDate('');
       setDistrict('');
       setAddress('');
@@ -365,6 +410,168 @@ export function AddStudentDrawer({
             <option value="3">3</option>
           </Select>
         </div>
+
+        {/* Enrollment Policy Fields */}
+        <div className="p-3 rounded-[4px] border border-academic-border bg-academic-bg/40 space-y-2.5">
+          <p className="text-[12px] font-semibold text-academic-text">
+            {isAr ? 'بيانات القيد والدراسة والرسوم' : 'Enrollment, Study Mode & Fees'}
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            {studentPolicy.enableEnrollmentNumber && (
+              <div>
+                <label className="block text-[11px] font-medium mb-1">
+                  {isAr ? 'رقم القيد' : 'Enrollment No.'}
+                </label>
+                <Input
+                  placeholder={isAr ? 'مثال: 2026-0014' : 'e.g. 2026-0014'}
+                  value={enrollmentNumber}
+                  onChange={(e) => setEnrollmentNumber(e.target.value)}
+                />
+              </div>
+            )}
+            {studentPolicy.enableGenderTrack && (
+              <div>
+                <label className="block text-[11px] font-medium mb-1">
+                  {isAr ? 'النظام' : 'Section'}
+                </label>
+                <Select
+                  value={genderTrack}
+                  onChange={(e) => setGenderTrack(e.target.value as 'BOYS' | 'GIRLS')}
+                >
+                  <option value="BOYS">{isAr ? 'بنين' : 'Boys'}</option>
+                  <option value="GIRLS">{isAr ? 'بنات' : 'Girls'}</option>
+                </Select>
+              </div>
+            )}
+            {studentPolicy.enableHomeschoolMode && (
+              <div>
+                <label className="block text-[11px] font-medium mb-1">
+                  {isAr ? 'نوع الدراسة' : 'Study Mode'}
+                </label>
+                <Select
+                  value={studyMode}
+                  onChange={(e) => setStudyMode(e.target.value as 'REGULAR' | 'HOMESCHOOL')}
+                >
+                  <option value="REGULAR">{isAr ? 'منتظم' : 'Regular'}</option>
+                  <option value="HOMESCHOOL">{isAr ? 'منازلي (من البيت)' : 'Homeschool (منـازلي)'}</option>
+                </Select>
+              </div>
+            )}
+            {studentPolicy.enableEnrollmentType && (
+              <div>
+                <label className="block text-[11px] font-medium mb-1">
+                  {isAr ? 'نوع القيد' : 'Enrollment Type'}
+                </label>
+                <Select
+                  value={enrollmentType}
+                  onChange={(e) =>
+                    setEnrollmentType(e.target.value as 'NEW' | 'TRANSFERRED' | 'REPEATING')
+                  }
+                >
+                  <option value="NEW">{isAr ? 'مستجد' : 'New'}</option>
+                  <option value="TRANSFERRED">{isAr ? 'منقول' : 'Transferred'}</option>
+                  <option value="REPEATING">{isAr ? 'معيد' : 'Repeating'}</option>
+                </Select>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 items-end">
+            <div>
+              <label className="block text-[11px] font-medium mb-1">
+                {isAr ? 'رسوم التسجيل والحجز (اختياري)' : 'Registration Fee (Optional)'}
+              </label>
+              <Input
+                type="number"
+                min="0"
+                value={registrationFeeAmount}
+                onChange={(e) => setRegistrationFeeAmount(e.target.value)}
+              />
+            </div>
+            <label className="flex items-center gap-2 text-[12px] pb-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={seatBookedPaid}
+                onChange={(e) => setSeatBookedPaid(e.target.checked)}
+              />
+              <span>{isAr ? 'تم دفع رسوم الحجز' : 'Booking Fee Paid'}</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Scholarship Section */}
+        {studentPolicy.enableScholarships && (
+          <div className="p-3 rounded-[4px] border border-academic-border bg-academic-bg/40 space-y-2.5">
+            <label className="flex items-center gap-2 text-[12px] font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hasScholarship}
+                onChange={(e) => setHasScholarship(e.target.checked)}
+              />
+              <span>{isAr ? 'الطالب حاصل على منحة دراسية' : 'Student has a Scholarship'}</span>
+            </label>
+
+            {hasScholarship && (
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">
+                    {isAr ? 'نوع / اسم المنحة' : 'Scholarship Type / Name'}
+                  </label>
+                  <Input
+                    placeholder={isAr ? 'مثال: منحة تفوق 50%' : 'e.g. Merit 50%'}
+                    value={schName}
+                    onChange={(e) => setSchName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">
+                    {isAr ? 'تصنيف المنحة' : 'Category'}
+                  </label>
+                  <Select value={schType} onChange={(e) => setSchType(e.target.value)}>
+                    <option value="تفوق دراسي">{isAr ? 'تفوق دراسي' : 'Academic Merit'}</option>
+                    <option value="اجتماعية / أيتام">{isAr ? 'اجتماعية / أيتام' : 'Social / Orphan'}</option>
+                    <option value="أبناء عاملين">{isAr ? 'أبناء عاملين' : 'Staff Child'}</option>
+                    <option value="منحة خارجية">{isAr ? 'منحة خارجية' : 'External Grant'}</option>
+                  </Select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">
+                    {isAr ? 'نسبة الخصم %' : 'Discount %'}
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={schDiscount}
+                    onChange={(e) => setSchDiscount(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium mb-1">
+                    {isAr ? 'المعدل المطلوب للمنحة %' : 'Required Grade %'}
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={schMinGrade}
+                    onChange={(e) => setSchMinGrade(e.target.value)}
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-[11px] font-medium mb-1">
+                    {isAr ? 'التخصص / المسار المطلوب وملاحظات المنحة' : 'Requested Track & Notes'}
+                  </label>
+                  <Input
+                    placeholder={isAr ? 'مثال: مسار علمي، يشترط الحفاظ على 90%...' : 'Track / notes...'}
+                    value={schRequestedTrack}
+                    onChange={(e) => setSchRequestedTrack(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <Button type="submit" disabled={loading} className="w-full">
           {loading

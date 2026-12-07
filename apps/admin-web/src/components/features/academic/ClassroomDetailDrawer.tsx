@@ -30,6 +30,7 @@ export interface ClassroomStudentSummary {
   academicCode: string;
   parentInviteCode: string;
   guardianPhone?: string | null;
+  seatBookedPaid?: boolean;
   user: { id: string; username: string; fullName: string };
   classroom?: { id?: string; name: string; grade: { name: string } } | null;
 }

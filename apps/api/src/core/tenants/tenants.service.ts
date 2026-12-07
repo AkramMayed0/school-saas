@@ -1,8 +1,14 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { ModuleKey, SchoolRole } from '@prisma/client';
+import { ModuleKey, Prisma, SchoolRole } from '@prisma/client';
+import { normalizeMinistryPermissions } from '@school-saas/shared';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CreateSchoolDto, ToggleSchoolModuleDto } from './dto/tenants.dto';
+import {
+  CreateMinistryUserDto,
+  CreateSchoolDto,
+  ToggleSchoolModuleDto,
+  UpdateMinistryUserDto,
+} from './dto/tenants.dto';
 
 @Injectable()
 export class TenantsService {
@@ -126,5 +132,106 @@ export class TenantsService {
         isActive: dto.isActive,
       },
     });
+  }
+
+  async listMinistryUsers() {
+    const users = await this.prisma.user.findMany({
+      where: { isMinistryAdmin: true },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        ministryTitle: true,
+        ministryPermissions: true,
+        isActive: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return users.map((u) => ({
+      ...u,
+      ministryPermissions: normalizeMinistryPermissions(u.ministryPermissions),
+    }));
+  }
+
+  async createMinistryUser(dto: CreateMinistryUserDto) {
+    const username = dto.username.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { username } });
+    if (existing) {
+      throw new ConflictException('Username is already taken');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const permissions = normalizeMinistryPermissions(dto.permissions);
+
+    const created = await this.prisma.user.create({
+      data: {
+        username,
+        passwordHash,
+        fullName: dto.fullName.trim(),
+        isSuperAdmin: false,
+        isMinistryAdmin: true,
+        ministryTitle: dto.ministryTitle?.trim() || 'وزارة التربية والتعليم',
+        ministryPermissions: permissions as unknown as Prisma.InputJsonValue,
+        mustChangePassword: false,
+      },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        ministryTitle: true,
+        ministryPermissions: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    return {
+      ...created,
+      ministryPermissions: permissions,
+    };
+  }
+
+  async updateMinistryUser(userId: string, dto: UpdateMinistryUserDto) {
+    const existing = await this.prisma.user.findFirst({
+      where: { id: userId, isMinistryAdmin: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Ministry user not found');
+    }
+
+    const currentPerms = normalizeMinistryPermissions(existing.ministryPermissions);
+    const nextPerms = dto.permissions
+      ? normalizeMinistryPermissions({ ...currentPerms, ...dto.permissions })
+      : currentPerms;
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
+        ...(dto.ministryTitle !== undefined
+          ? { ministryTitle: dto.ministryTitle.trim() || null }
+          : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.permissions !== undefined
+          ? { ministryPermissions: nextPerms as unknown as Prisma.InputJsonValue }
+          : {}),
+      },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        ministryTitle: true,
+        ministryPermissions: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    return {
+      ...updated,
+      ministryPermissions: nextPerms,
+    };
   }
 }

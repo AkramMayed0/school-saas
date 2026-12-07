@@ -175,6 +175,34 @@ export class CreateStudentDto {
   @Min(0)
   @IsOptional()
   reservationFeeAmount?: number;
+
+  @IsString()
+  @IsOptional()
+  enrollmentNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  genderTrack?: string;
+
+  @IsString()
+  @IsOptional()
+  studyMode?: string;
+
+  @IsString()
+  @IsOptional()
+  enrollmentType?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  seatBookedPaid?: boolean;
+
+  @IsObject()
+  @IsOptional()
+  scholarshipJson?: Record<string, unknown> | null;
+
+  @IsNumber()
+  @IsOptional()
+  registrationFeeAmount?: number;
 }
 
 export class UpdateStudentDto {
@@ -226,6 +254,72 @@ export class UpdateStudentDto {
   @Min(1)
   @IsOptional()
   expectedVersion?: number;
+
+  @IsString()
+  @IsOptional()
+  enrollmentNumber?: string | null;
+
+  @IsString()
+  @IsOptional()
+  genderTrack?: string | null;
+
+  @IsString()
+  @IsOptional()
+  studyMode?: string | null;
+
+  @IsString()
+  @IsOptional()
+  enrollmentType?: string | null;
+
+  @IsBoolean()
+  @IsOptional()
+  seatBookedPaid?: boolean;
+
+  @IsObject()
+  @IsOptional()
+  scholarshipJson?: Record<string, unknown> | null;
+}
+
+export class UpdateStudentPolicyDto {
+  @IsBoolean()
+  @IsOptional()
+  enableGenderTrack?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  enableHomeschoolMode?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  enableEnrollmentNumber?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  enableEnrollmentType?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  requireBookingPayment?: boolean;
+
+  @IsNumber()
+  @IsOptional()
+  defaultRegistrationFee?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  enableCustomInstallments?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  enableExitPledges?: boolean;
+
+  @IsNumber()
+  @IsOptional()
+  pledgeAlertDaysBefore?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  enableScholarships?: boolean;
 }
 
 export class UpdateStudentLifecycleDto {
@@ -314,6 +408,21 @@ export class RolloverAcademicYearDto {
   @IsString({ each: true })
   @IsOptional()
   repeatStudentIds?: string[];
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  holdStudentIds?: string[];
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  withdrawnStudentIds?: string[];
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  supplementaryStudentIds?: string[];
 }
 
 export class BulkStudentItemDto {
@@ -366,6 +475,34 @@ export class BulkStudentItemDto {
   @Min(0)
   @IsOptional()
   reservationFeeAmount?: number;
+
+  @IsString()
+  @IsOptional()
+  enrollmentNumber?: string;
+
+  @IsString()
+  @IsOptional()
+  genderTrack?: string;
+
+  @IsString()
+  @IsOptional()
+  studyMode?: string;
+
+  @IsString()
+  @IsOptional()
+  enrollmentType?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  seatBookedPaid?: boolean;
+
+  @IsObject()
+  @IsOptional()
+  scholarshipJson?: Record<string, unknown> | null;
+
+  @IsNumber()
+  @IsOptional()
+  registrationFeeAmount?: number;
 }
 
 export class BulkImportStudentsDto {
@@ -422,6 +559,20 @@ export class CreateSubjectDto {
   @IsString()
   @IsOptional()
   code?: string;
+}
+
+export class CreateTeacherAssignmentDto {
+  @IsString()
+  @IsNotEmpty()
+  teacherUserId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  classroomId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  subjectId!: string;
 }
 
 export class CreateTimetableSlotDto {

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   Injectable,
   NotFoundException,
@@ -23,6 +24,7 @@ import {
   formatCustomFieldDisplayValue,
   normalizeEnrollmentConfig,
   SchoolEnrollmentConfig,
+  normalizeStudentPolicyConfig,
 } from '@school-saas/shared';
 import { AccessScopeService } from '../access-scope/access-scope.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -48,6 +50,7 @@ import {
   UpdateStaffDto,
   UpdateStudentDto,
   UpdateStudentLifecycleDto,
+  UpdateStudentPolicyDto,
   UpdateTimetableSlotDto,
 } from './dto/school-admin.dto';
 
@@ -104,18 +107,29 @@ export class SchoolAdminService {
     }
 
     if (roleSet.has(SchoolRole.TEACHER)) {
-      const [homerooms, slotRooms] = await Promise.all([
+      const [homerooms, slotRooms, assignedRooms] = await Promise.all([
         this.prisma.classroom.findMany({
           where: { schoolId, homeroomTeacherId: userId },
           select: { id: true },
         }),
         this.prisma.timetableSlot.findMany({
-          where: { schoolId, teacherName: membership.user.fullName },
+          where: {
+            schoolId,
+            OR: [
+              { teacherUserId: userId },
+              { teacherName: membership.user.fullName },
+            ],
+          },
+          select: { classroomId: true },
+        }),
+        this.prisma.teacherSubjectAssignment.findMany({
+          where: { schoolId, teacherUserId: userId },
           select: { classroomId: true },
         }),
       ]);
       for (const r of homerooms) ids.add(r.id);
       for (const s of slotRooms) ids.add(s.classroomId);
+      for (const a of assignedRooms) ids.add(a.classroomId);
     }
 
     return Array.from(ids);
@@ -654,6 +668,9 @@ export class SchoolAdminService {
     const enrollmentConfig = normalizeEnrollmentConfig(school?.enrollmentConfig);
     const rolloverTargetStatus = enrollmentConfig.rolloverTargetStatus as StudentStatus;
     const now = new Date();
+    const holdSet = new Set(dto.holdStudentIds ?? []);
+    const withdrawnSet = new Set(dto.withdrawnStudentIds ?? []);
+    const supplementarySet = new Set(dto.supplementaryStudentIds ?? []);
 
     return this.prisma.$transaction(async (tx) => {
       await tx.academicYear.updateMany({
@@ -745,11 +762,34 @@ export class SchoolAdminService {
             },
           });
 
-          if (repeatSet.has(st.id)) {
+          if (withdrawnSet.has(st.id)) {
+            await tx.studentProfile.update({
+              where: { id: st.id },
+              data: { status: StudentStatus.WITHDRAWN, classroomId: null },
+            });
+            continue;
+          }
+
+          if (holdSet.has(st.id)) {
+            await tx.studentProfile.update({
+              where: { id: st.id },
+              data: { status: StudentStatus.ON_HOLD, classroomId: null },
+            });
+            continue;
+          }
+
+          if (repeatSet.has(st.id) || supplementarySet.has(st.id)) {
+            const nextStatus = supplementarySet.has(st.id)
+              ? StudentStatus.SUPPLEMENTARY
+              : StudentStatus.REPEATING;
             const targetRoomId = oldToNewRoom.get(st.classroom.id) ?? null;
             await tx.studentProfile.update({
               where: { id: st.id },
-              data: { classroomId: targetRoomId, status: rolloverTargetStatus },
+              data: {
+                classroomId: targetRoomId,
+                status: nextStatus,
+                enrollmentType: 'REPEATING',
+              },
             });
             await tx.studentEnrollment.upsert({
               where: {
@@ -758,22 +798,13 @@ export class SchoolAdminService {
                   academicYearId: newYear.id,
                 },
               },
-              update: {
-                classroomId: targetRoomId,
-                status: rolloverTargetStatus,
-                ...(rolloverTargetStatus === StudentStatus.CONFIRMED
-                  ? { confirmedAt: now }
-                  : {}),
-              },
+              update: { classroomId: targetRoomId, status: nextStatus },
               create: {
                 schoolId,
                 studentProfileId: st.id,
                 academicYearId: newYear.id,
                 classroomId: targetRoomId,
-                status: rolloverTargetStatus,
-                ...(rolloverTargetStatus === StudentStatus.CONFIRMED
-                  ? { confirmedAt: now }
-                  : {}),
+                status: nextStatus,
               },
             });
             repeatedCount++;
@@ -1402,6 +1433,14 @@ export class SchoolAdminService {
           address: dto.address?.trim() || null,
           studentPhone: dto.studentPhone?.trim() || null,
           guardianPhone: dto.guardianPhone?.trim() || null,
+          enrollmentNumber: dto.enrollmentNumber?.trim() || null,
+          genderTrack: dto.genderTrack?.trim() || null,
+          studyMode: dto.studyMode?.trim() || 'REGULAR',
+          enrollmentType: dto.enrollmentType?.trim() || 'NEW',
+          seatBookedPaid: Boolean(dto.seatBookedPaid),
+          scholarshipJson: dto.scholarshipJson
+            ? (dto.scholarshipJson as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
           customFields: normalizedCustomFields
             ? (normalizedCustomFields as Prisma.InputJsonValue)
             : Prisma.JsonNull,
@@ -1448,8 +1487,18 @@ export class SchoolAdminService {
             },
           });
         }
+      } else if (dto.registrationFeeAmount && dto.registrationFeeAmount > 0) {
+        await tx.feeInvoice.create({
+          data: {
+            schoolId,
+            studentProfileId: profile.id,
+            title: 'رسوم التسجيل والحجز',
+            amount: dto.registrationFeeAmount,
+            dueDate: new Date(),
+            status: dto.seatBookedPaid ? InvoiceStatus.PAID : InvoiceStatus.PENDING,
+          },
+        });
       }
-
       return { user, profile };
     };
     const student = transaction
@@ -1603,6 +1652,28 @@ export class SchoolAdminService {
           ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
           ...(dto.studentPhone !== undefined ? { studentPhone: dto.studentPhone?.trim() || null } : {}),
           ...(dto.guardianPhone !== undefined ? { guardianPhone: dto.guardianPhone?.trim() || null } : {}),
+          ...(dto.enrollmentNumber !== undefined
+            ? { enrollmentNumber: dto.enrollmentNumber?.trim() || null }
+            : {}),
+          ...(dto.genderTrack !== undefined
+            ? { genderTrack: dto.genderTrack?.trim() || null }
+            : {}),
+          ...(dto.studyMode !== undefined
+            ? { studyMode: dto.studyMode?.trim() || null }
+            : {}),
+          ...(dto.enrollmentType !== undefined
+            ? { enrollmentType: dto.enrollmentType?.trim() || null }
+            : {}),
+          ...(dto.seatBookedPaid !== undefined
+            ? { seatBookedPaid: dto.seatBookedPaid }
+            : {}),
+          ...(dto.scholarshipJson !== undefined
+            ? {
+                scholarshipJson: dto.scholarshipJson
+                  ? (dto.scholarshipJson as Prisma.InputJsonValue)
+                  : Prisma.JsonNull,
+              }
+            : {}),
           ...(normalizedCustomFields !== undefined
             ? {
                 customFields: normalizedCustomFields
@@ -2569,5 +2640,163 @@ export class SchoolAdminService {
     ]);
 
     return { success: true };
+  }
+
+  async listTeacherAssignments(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+  ) {
+    const isAdminOrVP =
+      roles.includes(SchoolRole.SCHOOL_ADMIN) ||
+      roles.includes(SchoolRole.VICE_PRINCIPAL);
+    const isSupervisor = roles.includes(SchoolRole.SUPERVISOR);
+    const scopedRoomIds = await this.getScopedClassroomIds(schoolId, userId);
+
+    const assignments = await this.prisma.teacherSubjectAssignment.findMany({
+      where: {
+        schoolId,
+        ...(scopedRoomIds !== null
+          ? { classroomId: { in: scopedRoomIds } }
+          : {}),
+        ...(!isAdminOrVP && !isSupervisor ? { teacherUserId: userId } : {}),
+      },
+      include: {
+        classroom: { include: { grade: true } },
+        subject: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const teacherIds = Array.from(new Set(assignments.map((a) => a.teacherUserId)));
+    const teachers =
+      teacherIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: teacherIds } },
+            select: { id: true, fullName: true, username: true },
+          })
+        : [];
+    const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+
+    return assignments.map((a) => ({
+      id: a.id,
+      teacherUserId: a.teacherUserId,
+      teacher: teacherMap.get(a.teacherUserId) ?? null,
+      classroomId: a.classroomId,
+      classroom: a.classroom,
+      subjectId: a.subjectId,
+      subject: a.subject,
+      createdAt: a.createdAt,
+    }));
+  }
+
+  async createTeacherAssignment(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    dto: { teacherUserId: string; classroomId: string; subjectId: string },
+  ) {
+    const isAdminOrVP =
+      roles.includes(SchoolRole.SCHOOL_ADMIN) ||
+      roles.includes(SchoolRole.VICE_PRINCIPAL);
+
+    if (!isAdminOrVP) {
+      const scopedRoomIds = await this.getScopedClassroomIds(schoolId, userId);
+      if (scopedRoomIds !== null && !scopedRoomIds.includes(dto.classroomId)) {
+        throw new ForbiddenException(
+          'You do not have permission to assign teachers to this classroom',
+        );
+      }
+    }
+
+    const [teacherMem, classroom, subject] = await Promise.all([
+      this.prisma.schoolMembership.findFirst({
+        where: { schoolId, userId: dto.teacherUserId, isActive: true },
+      }),
+      this.prisma.classroom.findFirst({
+        where: { id: dto.classroomId, schoolId },
+      }),
+      this.prisma.subject.findFirst({
+        where: { id: dto.subjectId, schoolId },
+      }),
+    ]);
+
+    if (!teacherMem || !classroom || !subject) {
+      throw new BadRequestException(
+        'Invalid teacher, classroom, or subject for this school',
+      );
+    }
+
+    return this.prisma.teacherSubjectAssignment.upsert({
+      where: {
+        schoolId_teacherUserId_classroomId_subjectId: {
+          schoolId,
+          teacherUserId: dto.teacherUserId,
+          classroomId: dto.classroomId,
+          subjectId: dto.subjectId,
+        },
+      },
+      update: {},
+      create: {
+        schoolId,
+        teacherUserId: dto.teacherUserId,
+        classroomId: dto.classroomId,
+        subjectId: dto.subjectId,
+      },
+      include: {
+        classroom: { include: { grade: true } },
+        subject: true,
+      },
+    });
+  }
+
+  async deleteTeacherAssignment(
+    schoolId: string,
+    userId: string,
+    roles: SchoolRole[],
+    id: string,
+  ) {
+    const existing = await this.prisma.teacherSubjectAssignment.findFirst({
+      where: { id, schoolId },
+    });
+    if (!existing) {
+      throw new NotFoundException('Assignment not found');
+    }
+
+    const isAdminOrVP =
+      roles.includes(SchoolRole.SCHOOL_ADMIN) ||
+      roles.includes(SchoolRole.VICE_PRINCIPAL);
+    if (!isAdminOrVP) {
+      const scopedRoomIds = await this.getScopedClassroomIds(schoolId, userId);
+      if (scopedRoomIds !== null && !scopedRoomIds.includes(existing.classroomId)) {
+        throw new ForbiddenException(
+          'You do not have permission to remove this assignment',
+        );
+      }
+    }
+
+    await this.prisma.teacherSubjectAssignment.delete({ where: { id } });
+    return { success: true };
+  }
+
+  async getStudentPolicy(schoolId: string) {
+    const school = await this.prisma.school.findUnique({
+      where: { id: schoolId },
+      select: { studentPolicyConfig: true },
+    });
+    return { config: normalizeStudentPolicyConfig(school?.studentPolicyConfig) };
+  }
+
+  async updateStudentPolicy(schoolId: string, dto: UpdateStudentPolicyDto) {
+    const existing = await this.getStudentPolicy(schoolId);
+    const next = normalizeStudentPolicyConfig({
+      ...existing.config,
+      ...dto,
+    });
+    await this.prisma.school.update({
+      where: { id: schoolId },
+      data: { studentPolicyConfig: next as unknown as Prisma.InputJsonValue },
+    });
+    return { config: next };
   }
 }

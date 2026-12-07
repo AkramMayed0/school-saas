@@ -5,11 +5,16 @@ import { useRouter } from 'next/navigation';
 import {
   Building2,
   Check,
+  Landmark,
   Layers,
   Plus,
   Search,
   X,
 } from 'lucide-react';
+import {
+  DEFAULT_MINISTRY_PERMISSIONS,
+  MinistryPermissions,
+} from '@school-saas/shared';
 import { apiFetch, clearSession, getSession } from '@/lib/api';
 import {
   applyDocumentDirection,
@@ -45,6 +50,16 @@ interface SchoolItem {
   _count: { memberships: number; studentProfiles: number; classrooms: number };
 }
 
+interface MinistryUserItem {
+  id: string;
+  username: string;
+  fullName: string;
+  ministryTitle?: string | null;
+  ministryPermissions: MinistryPermissions;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export default function SuperAdminPage() {
   const router = useRouter();
   const [locale, setLocale] = useState<Locale>('ar');
@@ -53,6 +68,15 @@ export default function SuperAdminPage() {
 
   const [schools, setSchools] = useState<SchoolItem[]>([]);
   const [modulesCatalog, setModulesCatalog] = useState<ModuleDef[]>([]);
+  const [ministryUsers, setMinistryUsers] = useState<MinistryUserItem[]>([]);
+  const [showCreateMinistry, setShowCreateMinistry] = useState(false);
+  const [minFullName, setMinFullName] = useState('');
+  const [minUsername, setMinUsername] = useState('');
+  const [minPassword, setMinPassword] = useState('');
+  const [minTitle, setMinTitle] = useState('وزارة التربية والتعليم');
+  const [minPerms, setMinPerms] = useState<MinistryPermissions>({
+    ...DEFAULT_MINISTRY_PERMISSIONS,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -72,12 +96,14 @@ export default function SuperAdminPage() {
     setLoading(true);
     setError('');
     try {
-      const [schoolsRes, catalogRes] = await Promise.all([
+      const [schoolsRes, catalogRes, ministryRes] = await Promise.all([
         apiFetch<SchoolItem[]>('/tenants/schools'),
         apiFetch<ModuleDef[]>('/tenants/modules'),
+        apiFetch<MinistryUserItem[]>('/tenants/ministry-users').catch(() => [] as MinistryUserItem[]),
       ]);
       setSchools(schoolsRes);
       setModulesCatalog(catalogRes);
+      setMinistryUsers(ministryRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data');
     } finally {
@@ -153,6 +179,66 @@ export default function SuperAdminPage() {
     }
   }
 
+  async function handleCreateMinistry(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      await apiFetch('/tenants/ministry-users', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: minFullName,
+          username: minUsername,
+          password: minPassword,
+          ministryTitle: minTitle,
+          permissions: minPerms,
+        }),
+      });
+      setShowCreateMinistry(false);
+      setMinFullName('');
+      setMinUsername('');
+      setMinPassword('');
+      setMinTitle('وزارة التربية والتعليم');
+      setMinPerms({ ...DEFAULT_MINISTRY_PERMISSIONS });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create ministry account');
+    }
+  }
+
+  async function toggleMinistryPermission(
+    user: MinistryUserItem,
+    key: keyof MinistryPermissions,
+  ) {
+    setError('');
+    try {
+      await apiFetch(`/tenants/ministry-users/${user.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          permissions: {
+            ...user.ministryPermissions,
+            [key]: !user.ministryPermissions[key],
+          },
+        }),
+      });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update permission');
+    }
+  }
+
+  async function toggleMinistryActive(user: MinistryUserItem) {
+    setError('');
+    try {
+      await apiFetch(`/tenants/ministry-users/${user.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !user.isActive }),
+      });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update status');
+    }
+  }
+
   const filteredSchools = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return schools;
@@ -179,6 +265,12 @@ export default function SuperAdminPage() {
           label: isAr ? 'كتالوج الوحدات' : 'Module Catalog',
           icon: Layers,
           badge: modulesCatalog.length,
+        },
+        {
+          id: 'ministry',
+          label: isAr ? 'وزارة التربية والتعليم' : 'Ministry Accounts',
+          icon: Landmark,
+          badge: ministryUsers.length,
         },
       ],
     },
@@ -441,6 +533,158 @@ export default function SuperAdminPage() {
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </Surface>
+          </>
+        )}
+
+        {activeTab === 'ministry' && (
+          <>
+            <PageHeader
+              title={isAr ? 'حسابات وزارة التربية والتعليم' : 'Ministry of Education Accounts'}
+              subtitle={
+                isAr
+                  ? 'إنشاء حسابات الوزارة وتخصيص صلاحيات الاطلاع على المدارس وبوابة البحث الشامل للطلاب'
+                  : 'Create Ministry accounts and customize per-account oversight permissions'
+              }
+              actions={
+                <Button
+                  size="sm"
+                  onClick={() => setShowCreateMinistry((v) => !v)}
+                >
+                  {showCreateMinistry ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                  <span>{showCreateMinistry ? (isAr ? 'إلغاء' : 'Cancel') : (isAr ? 'إضافة حساب وزارة' : 'Add Ministry Account')}</span>
+                </Button>
+              }
+            />
+
+            {showCreateMinistry && (
+              <Surface className="p-4">
+                <form onSubmit={handleCreateMinistry} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <Input
+                      required
+                      placeholder={isAr ? 'الاسم الكامل للمسؤول' : 'Full Name'}
+                      value={minFullName}
+                      onChange={(e) => setMinFullName(e.target.value)}
+                    />
+                    <Input
+                      required
+                      placeholder={isAr ? 'اسم المستخدم' : 'Username'}
+                      value={minUsername}
+                      onChange={(e) => setMinUsername(e.target.value)}
+                    />
+                    <Input
+                      required
+                      type="password"
+                      minLength={6}
+                      placeholder={isAr ? 'كلمة المرور' : 'Password'}
+                      value={minPassword}
+                      onChange={(e) => setMinPassword(e.target.value)}
+                    />
+                    <Input
+                      placeholder={isAr ? 'المسمى الوظيفي / الجهة' : 'Title'}
+                      value={minTitle}
+                      onChange={(e) => setMinTitle(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-3 text-[12px]">
+                    {(
+                      [
+                        ['canViewSchoolsStats', isAr ? 'إحصائيات المدارس' : 'Schools Stats'],
+                        ['canSearchAllStudents', isAr ? 'البحث عن جميع الطلاب' : 'Search All Students'],
+                        ['canViewAcademicRecords', isAr ? 'الدرجات والشهادات' : 'Academic Records'],
+                        ['canViewAttendance', isAr ? 'الحضور والسلوك' : 'Attendance'],
+                        ['canViewFinanceSummary', isAr ? 'ملخص المالية والتعهدات' : 'Finance Summary'],
+                        ['canExportReports', isAr ? 'تصدير التقارير' : 'Export Reports'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label key={key} className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={minPerms[key]}
+                          onChange={(e) =>
+                            setMinPerms((prev) => ({ ...prev, [key]: e.target.checked }))
+                          }
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <Button type="submit" size="sm">
+                    {isAr ? 'إنشاء حساب الوزارة' : 'Create Account'}
+                  </Button>
+                </form>
+              </Surface>
+            )}
+
+            <Surface className="overflow-x-auto">
+              <table className="w-full text-[13px] text-start border-collapse">
+                <thead>
+                  <tr className="border-b border-academic-border bg-academic-bg/60 text-[11px] font-medium text-academic-muted uppercase">
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'المسؤول' : 'Officer'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'المسمى' : 'Title'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الحالة' : 'Status'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الصلاحيات المخصصة' : 'Permissions'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-academic-border">
+                  {ministryUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-academic-muted">
+                        {isAr ? 'لا توجد حسابات لوزارة التربية والتعليم بعد.' : 'No Ministry accounts yet.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    ministryUsers.map((mu) => (
+                      <tr key={mu.id} className="hover:bg-academic-bg/50">
+                        <td className="py-2.5 px-3">
+                          <p className="font-semibold">{mu.fullName}</p>
+                          <p className="text-[11px] font-mono text-academic-muted">{mu.username}</p>
+                        </td>
+                        <td className="py-2.5 px-3 text-academic-muted">{mu.ministryTitle || '—'}</td>
+                        <td className="py-2.5 px-3">
+                          <button type="button" onClick={() => toggleMinistryActive(mu)}>
+                            <Badge tone={mu.isActive ? 'primary' : 'neutral'}>
+                              {mu.isActive ? (isAr ? 'نشط' : 'Active') : (isAr ? 'معطل' : 'Disabled')}
+                            </Badge>
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {(
+                              [
+                                ['canViewSchoolsStats', isAr ? 'إحصائيات المدارس' : 'Schools'],
+                                ['canSearchAllStudents', isAr ? 'بحث الطلاب' : 'Students'],
+                                ['canViewAcademicRecords', isAr ? 'الدرجات' : 'Grades'],
+                                ['canViewAttendance', isAr ? 'الحضور' : 'Attendance'],
+                                ['canViewFinanceSummary', isAr ? 'المالية' : 'Finance'],
+                                ['canExportReports', isAr ? 'التصدير' : 'Export'],
+                              ] as const
+                            ).map(([key, label]) => {
+                              const enabled = mu.ministryPermissions[key];
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => toggleMinistryPermission(mu, key)}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border text-[11px] font-medium ${
+                                    enabled
+                                      ? 'bg-academic-selected text-academic-primary border-academic-primary/30'
+                                      : 'bg-academic-surface text-academic-muted border-academic-border'
+                                  }`}
+                                >
+                                  {enabled && <Check className="w-3 h-3" strokeWidth={2} />}
+                                  <span>{label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </Surface>

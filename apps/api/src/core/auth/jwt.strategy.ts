@@ -1,5 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
+import { normalizeMinistryPermissions } from '@school-saas/shared';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { getJwtSecret } from '../config/security-config';
@@ -29,6 +30,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         username: true,
         fullName: true,
         isSuperAdmin: true,
+        isMinistryAdmin: true,
+        ministryPermissions: true,
         isActive: true,
         mustChangePassword: true,
         tokenVersion: true,
@@ -48,6 +51,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       username: user.username,
       fullName: user.fullName,
       isSuperAdmin: user.isSuperAdmin,
+      isMinistryAdmin: user.isMinistryAdmin,
+      ministryPermissions: user.isMinistryAdmin
+        ? normalizeMinistryPermissions(user.ministryPermissions)
+        : undefined,
       mustChangePassword: user.mustChangePassword,
     };
   }
