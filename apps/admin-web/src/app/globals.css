@@ -50,6 +50,12 @@ body {
 
 * {
   border-color: var(--color-border);
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
 }
 
 /* Subtle 1px focus ring for accessibility */

@@ -1,0 +1,292 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { SchoolRole } from '@prisma/client';
+import {
+  ALL_PERMISSION_KEYS,
+  DEFAULT_ROLE_TEMPLATES,
+  PERMISSION_TREE,
+} from '@school-saas/shared';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CreateCustomRoleDto, UpdateCustomRoleDto } from './dto/custom-roles.dto';
+
+const VALID_PERMISSIONS = new Set(ALL_PERMISSION_KEYS);
+
+export function sanitizePermissions(permissions: string[]): string[] {
+  return Array.from(new Set(permissions.filter((p) => VALID_PERMISSIONS.has(p))));
+}
+
+/**
+ * Resolves effective permission keys from assigned CustomRoles and legacy SchoolRoles.
+ */
+export function resolveEffectivePermissions(
+  legacyRoles: SchoolRole[],
+  assignedCustomRoles: Array<{ isActive: boolean; permissions: unknown }>,
+): string[] {
+  const effective = new Set<string>();
+
+  if (
+    legacyRoles.includes(SchoolRole.SCHOOL_ADMIN) ||
+    legacyRoles.includes(SchoolRole.VICE_PRINCIPAL)
+  ) {
+    for (const key of ALL_PERMISSION_KEYS) {
+      effective.add(key);
+    }
+    return Array.from(effective);
+  }
+
+  for (const cr of assignedCustomRoles) {
+    if (!cr.isActive) continue;
+    if (Array.isArray(cr.permissions)) {
+      for (const p of cr.permissions) {
+        if (typeof p === 'string' && VALID_PERMISSIONS.has(p)) {
+          effective.add(p);
+        }
+      }
+    }
+  }
+
+  // Legacy fallback for staff who only have SchoolRole and no CustomRole assigned yet
+  if (assignedCustomRoles.length === 0) {
+    for (const legacyRole of legacyRoles) {
+      const tpl = DEFAULT_ROLE_TEMPLATES.find((t) => t.key === legacyRole);
+      if (tpl) {
+        for (const p of tpl.permissions) {
+          effective.add(p);
+        }
+      }
+    }
+  }
+
+  return Array.from(effective);
+}
+
+@Injectable()
+export class CustomRolesService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  getCatalog() {
+    return {
+      tree: PERMISSION_TREE,
+      allPermissions: ALL_PERMISSION_KEYS,
+      defaultTemplates: DEFAULT_ROLE_TEMPLATES,
+    };
+  }
+
+  /**
+   * Ensures default role templates (including Student Affairs, Secretary, Accountant)
+   * exist for the given school, preserving parent-child hierarchy links.
+   */
+  async ensureDefaultRoles(schoolId: string): Promise<void> {
+    const existingCount = await this.prisma.customRole.count({
+      where: { schoolId },
+    });
+    if (existingCount > 0) return;
+
+    const keyToId = new Map<string, string>();
+    for (const tpl of DEFAULT_ROLE_TEMPLATES) {
+      const created = await this.prisma.customRole.create({
+        data: {
+          schoolId,
+          key: tpl.key,
+          nameAr: tpl.nameAr,
+          nameEn: tpl.nameEn,
+          description: tpl.description,
+          color: tpl.color,
+          permissions: tpl.permissions,
+          isSystem: tpl.key === 'SCHOOL_ADMIN',
+          isActive: true,
+        },
+      });
+      keyToId.set(tpl.key, created.id);
+    }
+
+    for (const tpl of DEFAULT_ROLE_TEMPLATES) {
+      if (!tpl.parentKey) continue;
+      const roleId = keyToId.get(tpl.key);
+      const parentId = keyToId.get(tpl.parentKey);
+      if (roleId && parentId) {
+        await this.prisma.customRole.update({
+          where: { id: roleId },
+          data: { parentRoleId: parentId },
+        });
+      }
+    }
+  }
+
+  async listRoles(schoolId: string) {
+    await this.ensureDefaultRoles(schoolId);
+    const [roles, legacyMemberships] = await Promise.all([
+      this.prisma.customRole.findMany({
+        where: { schoolId },
+        include: {
+          _count: {
+            select: { memberships: true },
+          },
+        },
+        orderBy: [{ isSystem: 'desc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.schoolMembership.findMany({
+        where: {
+          schoolId,
+          isActive: true,
+          customRoles: { none: {} },
+        },
+        select: {
+          roles: { select: { role: true } },
+        },
+      }),
+    ]);
+
+    const legacyCounts = new Map<string, number>();
+    for (const m of legacyMemberships) {
+      for (const r of m.roles) {
+        legacyCounts.set(r.role, (legacyCounts.get(r.role) ?? 0) + 1);
+      }
+    }
+
+    return roles.map((r) => ({
+      ...r,
+      permissions: Array.isArray(r.permissions) ? (r.permissions as string[]) : [],
+      memberCount:
+        r._count.memberships + (r.key ? (legacyCounts.get(r.key) ?? 0) : 0),
+    }));
+  }
+
+  private async validateParentRole(
+    schoolId: string,
+    parentRoleId: string | null | undefined,
+    selfId?: string,
+  ): Promise<string | null> {
+    if (!parentRoleId) return null;
+    if (selfId && parentRoleId === selfId) {
+      throw new BadRequestException('لا يمكن ربط الدور بنفسه كأب في الشجرة');
+    }
+
+    const parent = await this.prisma.customRole.findFirst({
+      where: { id: parentRoleId, schoolId },
+      select: { id: true, parentRoleId: true },
+    });
+    if (!parent) {
+      throw new NotFoundException('الدور الأب المحدد غير موجود في هذه المدرسة');
+    }
+
+    if (selfId) {
+      // Prevent circular references in the role tree
+      let cursor: string | null = parent.parentRoleId;
+      const visited = new Set<string>([parent.id]);
+      while (cursor) {
+        if (cursor === selfId) {
+          throw new BadRequestException('لا يمكن إنشاء حلقة دائرية في شجرة الأدوار');
+        }
+        if (visited.has(cursor)) break;
+        visited.add(cursor);
+        const node = await this.prisma.customRole.findFirst({
+          where: { id: cursor, schoolId },
+          select: { parentRoleId: true },
+        });
+        cursor = node?.parentRoleId ?? null;
+      }
+    }
+
+    return parent.id;
+  }
+
+  async createRole(schoolId: string, dto: CreateCustomRoleDto) {
+    await this.ensureDefaultRoles(schoolId);
+    const parentRoleId = await this.validateParentRole(schoolId, dto.parentRoleId);
+    const permissions = sanitizePermissions(dto.permissions);
+
+    const created = await this.prisma.customRole.create({
+      data: {
+        schoolId,
+        nameAr: dto.nameAr.trim(),
+        nameEn: dto.nameEn.trim(),
+        description: dto.description?.trim() || null,
+        color: dto.color?.trim() || '#4F46E5',
+        parentRoleId,
+        permissions,
+        isSystem: false,
+        isActive: true,
+      },
+      include: {
+        _count: { select: { memberships: true } },
+      },
+    });
+
+    return {
+      ...created,
+      permissions,
+      memberCount: created._count.memberships,
+    };
+  }
+
+  async updateRole(schoolId: string, roleId: string, dto: UpdateCustomRoleDto) {
+    const existing = await this.prisma.customRole.findFirst({
+      where: { id: roleId, schoolId },
+    });
+    if (!existing) {
+      throw new NotFoundException('الدور غير موجود');
+    }
+
+    const parentRoleId =
+      dto.parentRoleId !== undefined
+        ? await this.validateParentRole(schoolId, dto.parentRoleId, roleId)
+        : existing.parentRoleId;
+
+    const permissions =
+      dto.permissions !== undefined
+        ? existing.key === 'SCHOOL_ADMIN'
+          ? [...ALL_PERMISSION_KEYS]
+          : sanitizePermissions(dto.permissions)
+        : (existing.permissions as string[]);
+
+    const updated = await this.prisma.customRole.update({
+      where: { id: roleId },
+      data: {
+        nameAr: dto.nameAr !== undefined ? dto.nameAr.trim() : existing.nameAr,
+        nameEn: dto.nameEn !== undefined ? dto.nameEn.trim() : existing.nameEn,
+        description:
+          dto.description !== undefined
+            ? dto.description.trim() || null
+            : existing.description,
+        color: dto.color !== undefined ? dto.color.trim() : existing.color,
+        parentRoleId,
+        permissions,
+        isActive: dto.isActive !== undefined ? dto.isActive : existing.isActive,
+      },
+      include: {
+        _count: { select: { memberships: true } },
+      },
+    });
+
+    return {
+      ...updated,
+      permissions,
+      memberCount: updated._count.memberships,
+    };
+  }
+
+  async deleteRole(schoolId: string, roleId: string) {
+    const existing = await this.prisma.customRole.findFirst({
+      where: { id: roleId, schoolId },
+      include: { _count: { select: { memberships: true } } },
+    });
+    if (!existing) {
+      throw new NotFoundException('الدور غير موجود');
+    }
+    if (existing.isSystem || existing.key === 'SCHOOL_ADMIN') {
+      throw new BadRequestException('لا يمكن حذف الدور الأساسي للنظام');
+    }
+    if (existing._count.memberships > 0) {
+      throw new BadRequestException(
+        'لا يمكن حذف الدور لأنه مرتبط بموظفين حالياً، انقل الموظفين أولاً',
+      );
+    }
+
+    await this.prisma.customRole.delete({ where: { id: roleId } });
+    return { deleted: true, id: roleId };
+  }
+}

@@ -223,6 +223,7 @@ export function Drawer({
   subtitle,
   maxWidthClass = 'max-w-lg',
   onClose,
+  footer,
   children,
 }: {
   open: boolean;
@@ -230,6 +231,7 @@ export function Drawer({
   subtitle?: string;
   maxWidthClass?: string;
   onClose: () => void;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   if (!open) return null;
@@ -255,6 +257,11 @@ export function Drawer({
           </button>
         </div>
         <div className="flex-1 overflow-y-auto p-5 space-y-5">{children}</div>
+        {footer && (
+          <div className="shrink-0 px-5 py-3 border-t border-academic-border bg-academic-surface">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import {
+  SchoolEnrollmentConfig,
+  StudentLifecycleStatus,
+} from '@school-saas/shared';
 import { apiFetch } from '@/lib/api';
 import { Locale } from '@/lib/design-tokens';
 import { Button, Drawer, ErrorBanner, Input, Select, Surface } from '@/components/ui';
@@ -40,9 +44,25 @@ export function AddStudentDrawer({
   const [guardianPhone, setGuardianPhone] = useState('');
   const [studentPhone, setStudentPhone] = useState('');
   const [classroomId, setClassroomId] = useState('');
+  const [status, setStatus] = useState<StudentLifecycleStatus>('PROVISIONAL');
+  const [reservationEnabled, setReservationEnabled] = useState(false);
+  const [withReservationFee, setWithReservationFee] = useState(false);
+  const [reservationFeeAmount, setReservationFeeAmount] = useState('0');
   const [inviteMaxUses, setInviteMaxUses] = useState('2');
   const [customFields, setCustomFields] = useState<Record<string, unknown>>({});
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open || !schoolId) return;
+    apiFetch<SchoolEnrollmentConfig>('/school-admin/enrollment-config', { schoolId })
+      .then((cfg) => {
+        setStatus(cfg.defaultNewStudentStatus);
+        setReservationEnabled(cfg.enableReservationFee);
+        setWithReservationFee(false);
+        setReservationFeeAmount(String(cfg.reservationFeeAmount || 0));
+      })
+      .catch(() => {});
+  }, [open, schoolId]);
 
   const birthCfg = getCoreFieldConfig(fieldOverrides, 'birthDate', 'تاريخ الميلاد', 'Date of Birth', isAr);
   const districtCfg = getCoreFieldConfig(fieldOverrides, 'district', 'المنطقة / الحي', 'District / Area', isAr);
@@ -87,6 +107,11 @@ export function AddStudentDrawer({
           guardianPhone: guardianPhone.trim() || undefined,
           studentPhone: studentPhone.trim() || undefined,
           classroomId: classroomId || undefined,
+          status,
+          withReservationFee,
+          reservationFeeAmount: withReservationFee
+            ? Number(reservationFeeAmount) || 0
+            : undefined,
           inviteMaxUses: Number(inviteMaxUses) || 2,
           customFields: Object.keys(customFields).length > 0 ? customFields : undefined,
         }),
@@ -149,6 +174,74 @@ export function AddStudentDrawer({
             value={academicCode}
             onChange={(e) => setAcademicCode(e.target.value)}
           />
+        </div>
+
+        <div className="space-y-2">
+          <label className="block text-[12px] font-medium mb-1">
+            {isAr ? 'حالة التسجيل المبدئية' : 'Initial Registration Status'}
+          </label>
+          <Select
+            value={status}
+            onChange={(e) => setStatus(e.target.value as StudentLifecycleStatus)}
+          >
+            <option value="PROVISIONAL">
+              {isAr ? 'تسجيل مؤقت (بدون مديونية دراسية)' : 'Provisional (No tuition debt)'}
+            </option>
+            <option value="CONFIRMED">
+              {isAr ? 'مؤكد التسجيل (بانتظار المباشرة)' : 'Confirmed'}
+            </option>
+            <option value="ACTIVE">
+              {isAr ? 'نشط ومباشر بالدراسة' : 'Active'}
+            </option>
+          </Select>
+
+          {reservationEnabled && (
+            <div className="p-2.5 rounded-[4px] border border-academic-border bg-academic-bg/40 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-academic-text">
+                  {isAr ? 'رسوم حجز مقعد' : 'Seat Reservation Fee'}
+                </span>
+                <div className="flex items-center rounded-[4px] border border-academic-border bg-academic-surface p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setWithReservationFee(false)}
+                    className={`px-2.5 py-0.5 rounded-[3px] text-[11px] font-medium transition-colors ${
+                      !withReservationFee
+                        ? 'bg-academic-selected text-academic-primary'
+                        : 'text-academic-muted hover:text-academic-text'
+                    }`}
+                  >
+                    {isAr ? 'بدون حجز' : 'No Fee'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWithReservationFee(true)}
+                    className={`px-2.5 py-0.5 rounded-[3px] text-[11px] font-medium transition-colors ${
+                      withReservationFee
+                        ? 'bg-academic-selected text-academic-primary'
+                        : 'text-academic-muted hover:text-academic-text'
+                    }`}
+                  >
+                    {isAr ? 'بحجز مقعد' : 'With Reservation'}
+                  </button>
+                </div>
+              </div>
+
+              {withReservationFee && (
+                <div>
+                  <label className="block text-[11px] text-academic-muted mb-1">
+                    {isAr ? 'مبلغ رسوم الحجز (تُصدر فاتورة حجز فقط)' : 'Reservation Amount'}
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={reservationFeeAmount}
+                    onChange={(e) => setReservationFeeAmount(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {showPersonalBox && (

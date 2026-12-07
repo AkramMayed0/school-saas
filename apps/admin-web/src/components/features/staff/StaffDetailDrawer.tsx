@@ -5,6 +5,7 @@ import { Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck, UserCheck } from 'luci
 import { apiFetch } from '@/lib/api';
 import { Locale } from '@/lib/design-tokens';
 import { Badge, Button, Drawer, ErrorBanner, Input, Surface } from '@/components/ui';
+import type { CustomRoleItem } from '@/components/features/roles/RolesTreePanel';
 
 export interface StaffMemberItem {
   id: string;
@@ -17,6 +18,15 @@ export interface StaffMemberItem {
     isActive?: boolean;
   };
   roles: { role: string }[];
+  customRoles?: {
+    customRole: {
+      id: string;
+      key?: string | null;
+      nameAr: string;
+      nameEn: string;
+      color: string;
+    };
+  }[];
   supervisorScopes?: {
     id: string;
     allClassrooms: boolean;
@@ -25,12 +35,26 @@ export interface StaffMemberItem {
   }[];
 }
 
-const ROLE_OPTIONS = [
-  { value: 'TEACHER', ar: 'معلم', en: 'Teacher' },
-  { value: 'SUPERVISOR', ar: 'مشرف', en: 'Supervisor' },
-  { value: 'VICE_PRINCIPAL', ar: 'وكيل', en: 'Vice Principal' },
-  { value: 'SCHOOL_ADMIN', ar: 'مدير مدرسة', en: 'School Admin' },
-];
+const LEGACY_ROLE_KEYS = new Set([
+  'SCHOOL_ADMIN',
+  'VICE_PRINCIPAL',
+  'SUPERVISOR',
+  'TEACHER',
+]);
+
+function deriveLegacyRoles(
+  selectedIds: string[],
+  customRoles: CustomRoleItem[],
+): string[] {
+  const out = new Set<string>();
+  for (const id of selectedIds) {
+    const cr = customRoles.find((r) => r.id === id);
+    if (cr?.key && LEGACY_ROLE_KEYS.has(cr.key)) {
+      out.add(cr.key);
+    }
+  }
+  return Array.from(out);
+}
 
 export function StaffDetailDrawer({
   member,
@@ -49,7 +73,8 @@ export function StaffDetailDrawer({
 }) {
   const isAr = locale === 'ar';
   const [fullName, setFullName] = useState('');
-  const [roles, setRoles] = useState<string[]>([]);
+  const [availableCustomRoles, setAvailableCustomRoles] = useState<CustomRoleItem[]>([]);
+  const [customRoleIds, setCustomRoleIds] = useState<string[]>([]);
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -64,14 +89,30 @@ export function StaffDetailDrawer({
   useEffect(() => {
     if (!member) return;
     setFullName(member.user.fullName);
-    setRoles(member.roles.map((r) => r.role));
+    const assignedIds = (member.customRoles || []).map((cr) => cr.customRole.id);
+    setCustomRoleIds(assignedIds);
     setIsActive(member.isActive ?? member.user.isActive ?? true);
     setShownPassword(member.user.initialPassword ?? null);
     setPasswordVisible(false);
     setCustomPassword('');
     setResetSuccess('');
     setError('');
-  }, [member]);
+    if (schoolId) {
+      apiFetch<CustomRoleItem[]>('/roles', { schoolId })
+        .then((list) => {
+          const activeList = list.filter((r) => r.isActive);
+          setAvailableCustomRoles(activeList);
+          if (assignedIds.length === 0 && member.roles.length > 0) {
+            const legacySet = new Set(member.roles.map((r) => r.role));
+            const matched = activeList
+              .filter((cr) => cr.key && legacySet.has(cr.key))
+              .map((cr) => cr.id);
+            if (matched.length > 0) setCustomRoleIds(matched);
+          }
+        })
+        .catch(() => setAvailableCustomRoles([]));
+    }
+  }, [member, schoolId]);
 
   if (!member) return null;
 
@@ -85,13 +126,13 @@ export function StaffDetailDrawer({
     setTimeout(() => setCopiedField(''), 1500);
   }
 
-  function toggleRole(role: string) {
-    setRoles((prev) =>
-      prev.includes(role)
+  function toggleCustomRole(roleId: string) {
+    setCustomRoleIds((prev) =>
+      prev.includes(roleId)
         ? prev.length > 1
-          ? prev.filter((r) => r !== role)
+          ? prev.filter((id) => id !== roleId)
           : prev
-        : [...prev, role],
+        : [...prev, roleId],
     );
   }
 
@@ -101,10 +142,16 @@ export function StaffDetailDrawer({
     setSaving(true);
     setError('');
     try {
+      const derivedRoles = deriveLegacyRoles(customRoleIds, availableCustomRoles);
       await apiFetch(`/school-admin/staff/${member.id}`, {
         method: 'PATCH',
         schoolId,
-        body: JSON.stringify({ fullName, roles, isActive }),
+        body: JSON.stringify({
+          fullName,
+          roles: derivedRoles,
+          customRoleIds,
+          isActive,
+        }),
       });
       await onUpdated();
       onClose();
@@ -280,23 +327,27 @@ export function StaffDetailDrawer({
 
         <div>
           <label className="block text-[12px] font-medium mb-1.5">
-            {isAr ? 'الأدوار الوظيفية' : 'Roles'}
+            {isAr ? 'الأدوار الوظيفية (من الشجرة)' : 'Roles (from Tree)'}
           </label>
           <div className="grid grid-cols-2 gap-2">
-            {ROLE_OPTIONS.map((opt) => {
-              const active = roles.includes(opt.value);
+            {availableCustomRoles.map((cr) => {
+              const active = customRoleIds.includes(cr.id);
               return (
                 <button
-                  key={opt.value}
+                  key={cr.id}
                   type="button"
-                  onClick={() => toggleRole(opt.value)}
-                  className={`p-2 rounded-[4px] border text-[12px] font-medium text-start transition-colors ${
+                  onClick={() => toggleCustomRole(cr.id)}
+                  className={`p-2 rounded-[4px] border text-[12px] font-medium text-start flex items-center gap-2 transition-colors ${
                     active
                       ? 'bg-academic-selected border-academic-primary text-academic-primary'
                       : 'bg-academic-surface border-academic-border text-academic-muted hover:text-academic-text'
                   }`}
                 >
-                  {isAr ? opt.ar : opt.en}
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: cr.color }}
+                  />
+                  <span className="truncate">{isAr ? cr.nameAr : cr.nameEn}</span>
                 </button>
               );
             })}

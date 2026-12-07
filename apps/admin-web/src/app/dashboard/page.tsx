@@ -11,6 +11,7 @@ import {
   Calendar,
   CalendarCheck,
   Check,
+  ClipboardCheck,
   Copy,
   Download,
   FileText,
@@ -22,6 +23,8 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Shield,
+  SlidersHorizontal,
   Upload,
   Users,
   Wallet,
@@ -97,6 +100,7 @@ import { toast } from '@/components/ui/Toast';
 import {
   CustomFieldFilterOperator,
   normalizeCustomFieldOptions,
+  StudentLifecycleStatus,
 } from '@school-saas/shared';
 import {
   CustomFieldDefinition,
@@ -105,7 +109,9 @@ import {
   SchoolFieldOverride,
 } from '@/components/features/settings/DynamicFieldsForm';
 import { CustomFieldsSettingsPanel } from '@/components/features/settings/CustomFieldsSettingsPanel';
+import { EnrollmentPolicyPanel } from '@/components/features/settings/EnrollmentPolicyPanel';
 import { GradesCertificatesPanel } from '@/components/features/modules/GradesCertificatesPanel';
+import { RolesTreePanel } from '@/components/features/roles/RolesTreePanel';
 
 type Tab =
   | 'overview'
@@ -121,6 +127,9 @@ type Tab =
   | 'grades'
   | 'transport'
   | 'finance'
+  | 'roles'
+  | 'customization'
+  | 'enrollment-policy'
   | 'settings';
 
 interface OverviewInsights {
@@ -183,8 +192,12 @@ interface StudentItem {
   id: string;
   academicCode: string;
   parentInviteCode: string;
-  status?: 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED';
+  status?: StudentLifecycleStatus;
   graduatedYear?: string | null;
+  exitReason?: string | null;
+  responsiveness?: string | null;
+  certificateCollected?: boolean;
+  statusNote?: string | null;
   initialPassword?: string | null;
   birthDate?: string | null;
   district?: string | null;
@@ -211,7 +224,6 @@ export default function SchoolDashboardPage() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [schoolId, setSchoolId] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
-  const [settingsSection, setSettingsSection] = useState<'profile' | 'customization'>('profile');
   const [unsavedCustomization, setUnsavedCustomization] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -226,7 +238,7 @@ export default function SchoolDashboardPage() {
 
   const [studentSearch, setStudentSearch] = useState('');
   const [studentClassFilter, setStudentClassFilter] = useState('');
-  const [studentStatusFilter, setStudentStatusFilter] = useState<'ALL' | 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED'>('ACTIVE');
+  const [studentStatusFilter, setStudentStatusFilter] = useState<'ALL' | StudentLifecycleStatus>('ACTIVE');
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [showAddStudent, setShowAddStudent] = useState(false);
   const [cfFilterKey, setCfFilterKey] = useState('');
@@ -277,13 +289,17 @@ export default function SchoolDashboardPage() {
   const activeModules = activeMembership?.activeModules || [];
   const hasGroupsModule = activeModules.includes('GROUPS');
   const userRoles = activeMembership?.roles ?? [];
+  const userPermissions = activeMembership?.permissions ?? [];
+  const customRoles = activeMembership?.customRoles ?? [];
   const isAdmin = userRoles.includes('SCHOOL_ADMIN');
   const isVicePrincipal = !isAdmin && userRoles.includes('VICE_PRINCIPAL');
   const isSupervisor = !isAdmin && !isVicePrincipal && userRoles.includes('SUPERVISOR');
   const isTeacher =
     !isAdmin && !isVicePrincipal && !isSupervisor && userRoles.includes('TEACHER');
   const canManageSchool = isAdmin || isVicePrincipal;
-  const isStaffPortalUser = canManageSchool || isSupervisor || isTeacher;
+  const hasPerm = (perm: string) => canManageSchool || userPermissions.includes(perm);
+  const isStaffPortalUser =
+    canManageSchool || isSupervisor || isTeacher || customRoles.length > 0;
 
   const refreshStudentCustomFields = useCallback(async (sid: string) => {
     if (!sid) return;
@@ -533,16 +549,18 @@ export default function SchoolDashboardPage() {
     {
       title: isAr ? 'الأعضاء والسجلات' : 'Directory',
       items: [
-        ...(canManageSchool
-          ? [{ id: 'staff', label: isAr ? 'المعلمون والمشرفون' : 'Staff & Faculty', icon: Users, badge: staff.length }]
+        ...(hasPerm('staff.view') || hasPerm('staff.manage')
+          ? [{ id: 'staff', label: isAr ? 'المعلمون والموظفون' : 'Staff & Faculty', icon: Users, badge: staff.length }]
           : []),
-        {
-          id: 'students',
-          label: isTeacher ? (isAr ? 'طلابي' : 'My Students') : isAr ? 'الطلاب' : 'Students',
-          icon: BookOpen,
-          badge: students.length,
-        },
-        ...(canManageSchool
+        ...(hasPerm('students.view')
+          ? [{
+              id: 'students',
+              label: isTeacher ? (isAr ? 'طلابي' : 'My Students') : isAr ? 'الطلاب' : 'Students',
+              icon: BookOpen,
+              badge: students.length,
+            }]
+          : []),
+        ...(hasPerm('parents.view') || hasPerm('parents.manage')
           ? [{ id: 'parents', label: isAr ? 'أولياء الأمور' : 'Parents', icon: Users, badge: parents.length }]
           : []),
       ],
@@ -576,10 +594,10 @@ export default function SchoolDashboardPage() {
                     { id: 'grades', label: isAr ? 'الدرجات والشهادات' : 'Grades & Certificates', icon: Award },
                   ]
                 : []),
-              ...(canManageSchool && activeModules.includes('TRANSPORT')
+              ...(hasPerm('transport.view') && activeModules.includes('TRANSPORT')
                 ? [{ id: 'transport', label: isAr ? 'النقل المدرسي' : 'Transport', icon: Bus }]
                 : []),
-              ...(canManageSchool && activeModules.includes('FINANCE')
+              ...(hasPerm('finance.view') && activeModules.includes('FINANCE')
                 ? [{ id: 'finance', label: isAr ? 'المالية والرسوم' : 'Finance', icon: Wallet }]
                 : []),
             ],
@@ -587,8 +605,17 @@ export default function SchoolDashboardPage() {
         ]
       : []),
     {
-      title: isAr ? 'النظام' : 'System',
+      title: isAr ? 'النظام والتخصيص' : 'System & Customization',
       items: [
+        ...(hasPerm('roles.manage')
+          ? [{ id: 'roles', label: isAr ? 'الأدوار والصلاحيات' : 'Roles & Permissions', icon: Shield }]
+          : []),
+        ...(hasPerm('custom_fields.manage')
+          ? [{ id: 'customization', label: isAr ? 'تخصيص البيانات والحقول' : 'Data Customization', icon: SlidersHorizontal }]
+          : []),
+        ...(hasPerm('academic.manage') || hasPerm('custom_fields.manage')
+          ? [{ id: 'enrollment-policy', label: isAr ? 'سياسة القبول والتسجيل' : 'Enrollment Policy', icon: ClipboardCheck }]
+          : []),
         { id: 'settings', label: isAr ? 'الإعدادات' : 'Settings', icon: Settings },
       ],
     },
@@ -649,9 +676,8 @@ export default function SchoolDashboardPage() {
       groups={navGroups}
       activeTab={tab}
       onSelectTab={(id) => {
-        if (tab === 'settings' && id !== tab && unsavedCustomization
+        if (tab === 'customization' && id !== tab && unsavedCustomization
           && !window.confirm(isAr ? 'هل تريد مغادرة التخصيص دون حفظ؟' : 'Leave customization without saving?')) return;
-        if (id === 'settings' && tab !== 'settings') setSettingsSection('profile');
         setTab(id as Tab);
       }}
       onLogout={() => {
@@ -871,12 +897,16 @@ export default function SchoolDashboardPage() {
                       ))}
                     </Select>
                   </div>
-                  <div className="flex items-center rounded-[4px] border border-academic-border bg-academic-bg p-0.5 shrink-0">
+                  <div className="flex flex-wrap items-center rounded-[4px] border border-academic-border bg-academic-bg p-0.5 shrink-0">
                     {(
                       [
                         { id: 'ACTIVE', label: isAr ? 'النشطون' : 'Active' },
-                        { id: 'GRADUATED', label: isAr ? 'الخريجون' : 'Graduated' },
+                        { id: 'PROVISIONAL', label: isAr ? 'التسجيل المؤقت' : 'Provisional' },
+                        { id: 'CONFIRMED', label: isAr ? 'بانتظار المباشرة' : 'Confirmed' },
+                        { id: 'INACTIVE', label: isAr ? 'المتوقفون' : 'Inactive' },
                         { id: 'TRANSFERRED', label: isAr ? 'المنقولون' : 'Transferred' },
+                        { id: 'GRADUATED', label: isAr ? 'الخريجون' : 'Graduated' },
+                        { id: 'ARCHIVED', label: isAr ? 'الأرشيف' : 'Archived' },
                         { id: 'ALL', label: isAr ? 'الكل' : 'All' },
                       ] as const
                     ).map((opt) => (
@@ -1216,48 +1246,32 @@ export default function SchoolDashboardPage() {
                 locale={locale}
               />
             )}
+            {tab === 'roles' && (
+              <RolesTreePanel schoolId={schoolId} locale={locale} />
+            )}
+            {tab === 'customization' && (
+              <CustomFieldsSettingsPanel
+                schoolId={schoolId}
+                locale={locale}
+                onUnsavedChange={setUnsavedCustomization}
+                onSchemaChanged={() => refreshStudentCustomFields(schoolId)}
+              />
+            )}
+            {tab === 'enrollment-policy' && (
+              <EnrollmentPolicyPanel schoolId={schoolId} locale={locale} />
+            )}
             {tab === 'settings' && (
               <div className="space-y-4">
                 <PageHeader
                   title={isAr ? 'الإعدادات' : 'Settings'}
                   subtitle={
-                    canManageSchool && settingsSection === 'customization'
-                      ? (isAr ? 'إدارة الحقول واستمارة تسجيل الطلاب' : 'Manage student fields and the enrollment form')
-                      : (isAr ? 'إدارة الحساب وتفضيلات اللغة' : 'Manage your account and language preferences')
+                    isAr
+                      ? 'إدارة الحساب وتفضيلات اللغة وكلمة المرور'
+                      : 'Manage your account, language, and password preferences'
                   }
                 />
 
-                {canManageSchool && (
-                  <nav aria-label={isAr ? 'أقسام الإعدادات' : 'Settings sections'}
-                    className="flex flex-wrap gap-2 border-b border-academic-border pb-2">
-                    <Button type="button" size="sm"
-                      variant={settingsSection === 'profile' ? 'primary' : 'secondary'}
-                      aria-pressed={settingsSection === 'profile'}
-                      onClick={() => {
-                        if (settingsSection === 'customization' && unsavedCustomization
-                          && !window.confirm(isAr ? 'هل تريد مغادرة التخصيص دون حفظ؟' : 'Leave customization without saving?')) return;
-                        setSettingsSection('profile');
-                      }}>
-                      {isAr ? 'الملف الشخصي' : 'My profile'}
-                    </Button>
-                    <Button type="button" size="sm"
-                      variant={settingsSection === 'customization' ? 'primary' : 'secondary'}
-                      aria-pressed={settingsSection === 'customization'}
-                      onClick={() => setSettingsSection('customization')}>
-                      {isAr ? 'تخصيص بيانات الطلاب' : 'Student customization'}
-                    </Button>
-                  </nav>
-                )}
-
-                {canManageSchool && settingsSection === 'customization' ? (
-                  <CustomFieldsSettingsPanel
-                    schoolId={schoolId}
-                    locale={locale}
-                    onUnsavedChange={setUnsavedCustomization}
-                    onSchemaChanged={() => refreshStudentCustomFields(schoolId)}
-                  />
-                ) : (
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* Profile Card */}
                   <Surface className="p-4 space-y-3">
                     <h3 className="text-[14px] font-semibold text-academic-text border-b border-academic-border pb-2">
@@ -1335,7 +1349,6 @@ export default function SchoolDashboardPage() {
                     </form>
                   </Surface>
                   </div>
-                )}
               </div>
             )}
           </>

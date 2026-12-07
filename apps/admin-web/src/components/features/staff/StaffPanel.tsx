@@ -205,14 +205,27 @@ export function StaffPanel({
                     </td>
                     <td className="py-2.5 px-3">
                       <div className="flex flex-wrap gap-1">
-                        {m.roles.map((r) => {
-                          const meta = ROLE_LABELS[r.role];
-                          return (
-                            <Badge key={r.role} tone={meta?.tone || 'neutral'}>
-                              {meta ? (isAr ? meta.ar : meta.en) : r.role}
-                            </Badge>
-                          );
-                        })}
+                        {m.customRoles && m.customRoles.length > 0
+                          ? m.customRoles.map((cr) => (
+                              <span
+                                key={cr.customRole.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-academic-border bg-white text-academic-text"
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: cr.customRole.color }}
+                                />
+                                {isAr ? cr.customRole.nameAr : cr.customRole.nameEn}
+                              </span>
+                            ))
+                          : m.roles.map((r) => {
+                              const meta = ROLE_LABELS[r.role];
+                              return (
+                                <Badge key={r.role} tone={meta?.tone || 'neutral'}>
+                                  {meta ? (isAr ? meta.ar : meta.en) : r.role}
+                                </Badge>
+                              );
+                            })}
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-[12px] text-academic-muted">

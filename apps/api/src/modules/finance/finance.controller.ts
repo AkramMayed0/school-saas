@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } fro
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
-import { Roles } from '../../core/decorators/roles.decorator';
+import { RequirePermission, Roles } from '../../core/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -22,18 +22,21 @@ export class FinanceController {
   constructor(private readonly financeService: FinanceService) {}
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('finance.view')
   @Get('invoices')
   listSchoolInvoices(@Req() req: { schoolId: string }) {
     return this.financeService.listSchoolInvoices(req.schoolId);
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('finance.invoices.manage')
   @Post('invoices')
   createInvoice(@Req() req: { schoolId: string }, @Body() dto: CreateInvoiceDto) {
     return this.financeService.createInvoice(req.schoolId, dto);
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('finance.invoices.manage')
   @Post('invoices/bulk')
   createBulkClassroomInvoices(
     @Req() req: { schoolId: string },
@@ -43,6 +46,7 @@ export class FinanceController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('finance.invoices.manage')
   @Patch('invoices/:invoiceId')
   updateInvoice(
     @Req() req: { schoolId: string },
@@ -53,6 +57,7 @@ export class FinanceController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('finance.invoices.manage')
   @Delete('invoices/:invoiceId')
   deleteInvoice(
     @Req() req: { schoolId: string },
@@ -61,6 +66,7 @@ export class FinanceController {
     return this.financeService.deleteInvoice(req.schoolId, invoiceId);
   }
 
+  @RequirePermission('finance.view')
   @Get('invoices/student/:studentProfileId')
   getStudentInvoices(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -76,6 +82,7 @@ export class FinanceController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('finance.payments.record')
   @Post('invoices/:invoiceId/payments')
   recordPayment(
     @Req() req: { schoolId: string },

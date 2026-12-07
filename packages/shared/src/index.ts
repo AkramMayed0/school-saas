@@ -70,4 +70,6 @@ export const MODULE_CATALOG: ModuleMetadata[] = [
 ];
 
 export * from './dynamic-fields';
+export * from './enrollment';
 export * from './grading';
+export * from './permissions';

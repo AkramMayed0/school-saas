@@ -1,12 +1,22 @@
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
+export interface UserCustomRole {
+  id: string;
+  key?: string | null;
+  nameAr: string;
+  nameEn: string;
+  color: string;
+}
+
 export interface UserMembership {
   id: string;
   schoolId: string;
   schoolName: string;
   schoolCode: string;
   roles: string[];
+  customRoles?: UserCustomRole[];
+  permissions?: string[];
   activeModules: string[];
 }
 

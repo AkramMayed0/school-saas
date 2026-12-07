@@ -35,6 +35,24 @@ export class AccessScopeService {
     return roles.some((r) => STAFF_ROLES.has(r));
   }
 
+  private async hasActiveCustomRole(
+    schoolId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const membership = await this.prisma.schoolMembership.findUnique({
+      where: { userId_schoolId: { userId, schoolId } },
+      select: {
+        isActive: true,
+        customRoles: {
+          where: { customRole: { isActive: true } },
+          select: { id: true },
+          take: 1,
+        },
+      },
+    });
+    return Boolean(membership?.isActive && membership.customRoles.length > 0);
+  }
+
   /**
    * Returns `null` if the user has unrestricted staff classroom access in the school,
    * or an array of `classroomId`s accessible via STAFF roles (`SUPERVISOR` / `TEACHER`).
@@ -47,6 +65,16 @@ export class AccessScopeService {
     roles: SchoolRole[],
   ): Promise<string[] | null> {
     if (this.isAdminOrVP(roles)) {
+      return null;
+    }
+
+    if (
+      !roles.includes(SchoolRole.SUPERVISOR) &&
+      !roles.includes(SchoolRole.TEACHER) &&
+      !roles.includes(SchoolRole.PARENT) &&
+      !roles.includes(SchoolRole.STUDENT) &&
+      (await this.hasActiveCustomRole(schoolId, userId))
+    ) {
       return null;
     }
 
@@ -263,7 +291,11 @@ export class AccessScopeService {
       return;
     }
 
-    if (this.isStaff(roles)) {
+    if (
+      !roles.includes(SchoolRole.PARENT) &&
+      !roles.includes(SchoolRole.STUDENT) &&
+      (this.isStaff(roles) || (await this.hasActiveCustomRole(schoolId, userId)))
+    ) {
       const scopedClassrooms = await this.getStaffScopedClassroomIds(
         schoolId,
         userId,

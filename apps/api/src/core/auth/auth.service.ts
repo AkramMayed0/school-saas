@@ -8,6 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { CustomFieldEntity, SchoolRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
+import { resolveEffectivePermissions } from '../roles/custom-roles.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   ActivateParentDto,
@@ -275,6 +276,21 @@ export class AuthService {
           where: { isActive: true, school: { isActive: true } },
           include: {
             roles: true,
+            customRoles: {
+              include: {
+                customRole: {
+                  select: {
+                    id: true,
+                    key: true,
+                    nameAr: true,
+                    nameEn: true,
+                    color: true,
+                    isActive: true,
+                    permissions: true,
+                  },
+                },
+              },
+            },
             school: {
               include: {
                 modules: {
@@ -323,16 +339,34 @@ export class AuthService {
     }
 
     const now = new Date();
-    const memberships = user.memberships.map((m) => ({
-      id: m.id,
-      schoolId: m.schoolId,
-      schoolName: m.school.name,
-      schoolCode: m.school.code,
-      roles: m.roles.map((r) => r.role),
-      activeModules: m.school.modules
-        .filter((mod) => !mod.expiresAt || mod.expiresAt > now)
-        .map((mod) => mod.moduleKey),
-    }));
+    const memberships = user.memberships.map((m) => {
+      const legacyRoles = m.roles.map((r) => r.role);
+      const customRoles = m.customRoles
+        .filter((cr) => cr.customRole.isActive)
+        .map((cr) => ({
+          id: cr.customRole.id,
+          key: cr.customRole.key,
+          nameAr: cr.customRole.nameAr,
+          nameEn: cr.customRole.nameEn,
+          color: cr.customRole.color,
+        }));
+      const permissions = resolveEffectivePermissions(
+        legacyRoles,
+        m.customRoles.map((cr) => cr.customRole),
+      );
+      return {
+        id: m.id,
+        schoolId: m.schoolId,
+        schoolName: m.school.name,
+        schoolCode: m.school.code,
+        roles: legacyRoles,
+        customRoles,
+        permissions,
+        activeModules: m.school.modules
+          .filter((mod) => !mod.expiresAt || mod.expiresAt > now)
+          .map((mod) => mod.moduleKey),
+      };
+    });
 
     let sanitizedStudentProfile:
       | (Omit<NonNullable<typeof user.studentProfile>, 'customFields'> & {

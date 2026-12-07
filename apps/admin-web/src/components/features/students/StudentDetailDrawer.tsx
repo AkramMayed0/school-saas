@@ -18,6 +18,12 @@ import { Locale } from '@/lib/design-tokens';
 import { Badge, Button, Drawer, ErrorBanner, Input, Select, Surface } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
 import {
+  EXIT_REASON_OPTIONS,
+  RESPONSIVENESS_OPTIONS,
+  STUDENT_STATUS_META,
+  StudentLifecycleStatus,
+} from '@school-saas/shared';
+import {
   CustomFieldDefinition,
   DynamicFieldsForm,
   getCoreFieldConfig,
@@ -28,8 +34,12 @@ export interface StudentDetailItem {
   id: string;
   academicCode: string;
   parentInviteCode: string;
-  status?: 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED';
+  status?: StudentLifecycleStatus;
   graduatedYear?: string | null;
+  exitReason?: string | null;
+  responsiveness?: string | null;
+  certificateCollected?: boolean;
+  statusNote?: string | null;
   initialPassword?: string | null;
   birthDate?: string | null;
   district?: string | null;
@@ -79,7 +89,12 @@ export function StudentDetailDrawer({
   const isAr = locale === 'ar';
   const [fullName, setFullName] = useState('');
   const [classroomId, setClassroomId] = useState('');
-  const [studentStatus, setStudentStatus] = useState<'ACTIVE' | 'GRADUATED' | 'TRANSFERRED'>('ACTIVE');
+  const [studentStatus, setStudentStatus] = useState<StudentLifecycleStatus>('ACTIVE');
+  const [exitReason, setExitReason] = useState('');
+  const [responsiveness, setResponsiveness] = useState('PENDING');
+  const [certificateCollected, setCertificateCollected] = useState(false);
+  const [statusNote, setStatusNote] = useState('');
+  const [savingLifecycle, setSavingLifecycle] = useState(false);
   const [birthDate, setBirthDate] = useState('');
   const [district, setDistrict] = useState('');
   const [address, setAddress] = useState('');
@@ -119,6 +134,10 @@ export function StudentDetailDrawer({
     setFullName(student.user.fullName);
     setClassroomId(student.classroom?.id || '');
     setStudentStatus(student.status ?? 'ACTIVE');
+    setExitReason(student.exitReason || '');
+    setResponsiveness(student.responsiveness || 'PENDING');
+    setCertificateCollected(Boolean(student.certificateCollected));
+    setStatusNote(student.statusNote || '');
     setBirthDate(student.birthDate || '');
     setDistrict(student.district || '');
     setAddress(student.address || '');
@@ -220,6 +239,42 @@ export function StudentDetailDrawer({
       toast.error(msg);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleLifecycleTransition(nextStatus: StudentLifecycleStatus) {
+    if (!student || savingLifecycle) return;
+    setActionError('');
+    setSavingLifecycle(true);
+    try {
+      await apiFetch(`/school-admin/students/${student.id}/lifecycle`, {
+        method: 'PATCH',
+        schoolId,
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus === 'INACTIVE' || nextStatus === 'TRANSFERRED'
+            ? {
+                exitReason: exitReason || undefined,
+                responsiveness: responsiveness || 'PENDING',
+                certificateCollected,
+                statusNote: statusNote || undefined,
+              }
+            : {}),
+        }),
+      });
+      setStudentStatus(nextStatus);
+      toast.success(
+        isAr
+          ? `تم تحديث حالة الطالب إلى "${STUDENT_STATUS_META[nextStatus]?.ar}"`
+          : `Student status updated to ${STUDENT_STATUS_META[nextStatus]?.en}`,
+      );
+      await onUpdated();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update lifecycle';
+      setActionError(msg);
+      toast.error(msg);
+    } finally {
+      setSavingLifecycle(false);
     }
   }
 
@@ -367,6 +422,146 @@ export function StudentDetailDrawer({
               </span>
             </Surface>
           </div>
+
+          {/* Lifecycle & Follow-up Card */}
+          <Surface className="p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-academic-text">
+                {isAr ? 'حالة القيد ودورة الحياة' : 'Enrollment Lifecycle'}
+              </span>
+              <Badge tone={STUDENT_STATUS_META[studentStatus]?.tone ?? 'neutral'}>
+                {isAr
+                  ? STUDENT_STATUS_META[studentStatus]?.ar
+                  : STUDENT_STATUS_META[studentStatus]?.en}
+              </Badge>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(studentStatus === 'PROVISIONAL' ||
+                studentStatus === 'ARCHIVED' ||
+                studentStatus === 'UNCONFIRMED' ||
+                studentStatus === 'INACTIVE') && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={savingLifecycle}
+                  onClick={() => void handleLifecycleTransition('CONFIRMED')}
+                >
+                  {isAr ? 'تأكيد التسجيل' : 'Confirm'}
+                </Button>
+              )}
+              {studentStatus !== 'ACTIVE' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingLifecycle}
+                  onClick={() => void handleLifecycleTransition('ACTIVE')}
+                >
+                  {isAr ? 'تفعيل الدوام (نشط)' : 'Activate'}
+                </Button>
+              )}
+              {studentStatus === 'PROVISIONAL' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger"
+                  disabled={savingLifecycle}
+                  onClick={() => void handleLifecycleTransition('UNCONFIRMED')}
+                >
+                  {isAr ? 'إلغاء (غير مؤكد)' : 'Cancel'}
+                </Button>
+              )}
+              {(studentStatus === 'CONFIRMED' || studentStatus === 'ACTIVE') && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingLifecycle}
+                    onClick={() => void handleLifecycleTransition('INACTIVE')}
+                  >
+                    {isAr ? 'توقف / انقطاع' : 'Mark Inactive'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingLifecycle}
+                    onClick={() => void handleLifecycleTransition('TRANSFERRED')}
+                  >
+                    {isAr ? 'منقول' : 'Transferred'}
+                  </Button>
+                </>
+              )}
+            </div>
+
+            {(studentStatus === 'INACTIVE' || studentStatus === 'TRANSFERRED') && (
+              <div className="pt-2 border-t border-academic-border space-y-2">
+                <p className="text-[11px] font-semibold text-academic-muted">
+                  {isAr
+                    ? 'متابعة التوقف واستلام الشهادة:'
+                    : 'Exit Follow-up & Certificate:'}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <Select
+                    value={exitReason}
+                    onChange={(e) => setExitReason(e.target.value)}
+                  >
+                    <option value="">
+                      {isAr ? '— سبب التوقف —' : '— Exit Reason —'}
+                    </option>
+                    {EXIT_REASON_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {isAr ? o.ar : o.en}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    value={responsiveness}
+                    onChange={(e) => setResponsiveness(e.target.value)}
+                  >
+                    {RESPONSIVENESS_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {isAr ? o.ar : o.en}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <label className="flex items-center gap-2 text-[12px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={certificateCollected}
+                    onChange={(e) => setCertificateCollected(e.target.checked)}
+                  />
+                  <span>
+                    {isAr
+                      ? 'تم تسليم الشهادة / الملف لولي الأمر'
+                      : 'Certificate / file collected'}
+                  </span>
+                </label>
+                <Input
+                  placeholder={isAr ? 'ملاحظة إدارية...' : 'Admin note...'}
+                  value={statusNote}
+                  onChange={(e) => setStatusNote(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingLifecycle}
+                  onClick={() => void handleLifecycleTransition(studentStatus)}
+                >
+                  {savingLifecycle
+                    ? isAr
+                      ? 'جاري الحفظ...'
+                      : 'Saving...'
+                    : isAr
+                      ? 'حفظ حالة المتابعة'
+                      : 'Save Follow-up'}
+                </Button>
+              </div>
+            )}
+          </Surface>
 
           {/* Weekly Attendance Grid */}
           {activeModules.includes('ATTENDANCE') && (
@@ -698,12 +893,14 @@ export function StudentDetailDrawer({
                 <Select
                   value={studentStatus}
                   onChange={(e) =>
-                    setStudentStatus(e.target.value as 'ACTIVE' | 'GRADUATED' | 'TRANSFERRED')
+                    setStudentStatus(e.target.value as StudentLifecycleStatus)
                   }
                 >
-                  <option value="ACTIVE">{isAr ? 'نشط (يدرس)' : 'Active'}</option>
-                  <option value="GRADUATED">{isAr ? 'متخرج' : 'Graduated'}</option>
-                  <option value="TRANSFERRED">{isAr ? 'منقول / منسحب' : 'Transferred'}</option>
+                  {Object.entries(STUDENT_STATUS_META).map(([key, meta]) => (
+                    <option key={key} value={key}>
+                      {isAr ? meta.ar : meta.en}
+                    </option>
+                  ))}
                 </Select>
               </div>
               {birthCfg.isVisible && (

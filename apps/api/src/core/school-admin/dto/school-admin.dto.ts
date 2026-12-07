@@ -7,6 +7,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -97,7 +98,13 @@ export class CreateStaffDto {
 
   @IsArray()
   @IsEnum(SchoolRole, { each: true })
-  roles!: SchoolRole[];
+  @IsOptional()
+  roles?: SchoolRole[];
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  customRoleIds?: string[];
 
   // Optional flexible supervisor scope
   @IsBoolean()
@@ -155,6 +162,19 @@ export class CreateStudentDto {
   @IsObject()
   @IsOptional()
   customFields?: Record<string, unknown>;
+
+  @IsEnum(StudentStatus)
+  @IsOptional()
+  status?: StudentStatus;
+
+  @IsBoolean()
+  @IsOptional()
+  withReservationFee?: boolean;
+
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  reservationFeeAmount?: number;
 }
 
 export class UpdateStudentDto {
@@ -206,6 +226,71 @@ export class UpdateStudentDto {
   @Min(1)
   @IsOptional()
   expectedVersion?: number;
+}
+
+export class UpdateStudentLifecycleDto {
+  @IsEnum(StudentStatus)
+  status!: StudentStatus;
+
+  @IsString()
+  @IsOptional()
+  classroomId?: string | null;
+
+  @IsString()
+  @IsOptional()
+  exitReason?: string | null;
+
+  @IsString()
+  @IsOptional()
+  responsiveness?: string | null;
+
+  @IsBoolean()
+  @IsOptional()
+  certificateCollected?: boolean;
+
+  @IsString()
+  @IsOptional()
+  statusNote?: string | null;
+
+  @IsString()
+  @IsOptional()
+  graduatedYear?: string | null;
+}
+
+export class UpdateEnrollmentConfigDto {
+  @IsString()
+  @IsOptional()
+  defaultNewStudentStatus?: 'PROVISIONAL' | 'CONFIRMED' | 'ACTIVE';
+
+  @IsString()
+  @IsOptional()
+  rolloverTargetStatus?: 'PROVISIONAL' | 'CONFIRMED' | 'ACTIVE';
+
+  @IsBoolean()
+  @IsOptional()
+  enableReservationFee?: boolean;
+
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  reservationFeeAmount?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  enableInitialPayment?: boolean;
+
+  @IsString()
+  @IsOptional()
+  initialPaymentType?: 'PERCENTAGE' | 'FIXED';
+
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  initialPaymentValue?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  deductReservationFromInitial?: boolean;
 }
 
 export class RolloverAcademicYearDto {
@@ -268,6 +353,19 @@ export class BulkStudentItemDto {
   @IsObject()
   @IsOptional()
   customFields?: Record<string, unknown>;
+
+  @IsEnum(StudentStatus)
+  @IsOptional()
+  status?: StudentStatus;
+
+  @IsBoolean()
+  @IsOptional()
+  withReservationFee?: boolean;
+
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  reservationFeeAmount?: number;
 }
 
 export class BulkImportStudentsDto {
@@ -305,6 +403,11 @@ export class UpdateStaffDto {
   @IsEnum(SchoolRole, { each: true })
   @IsOptional()
   roles?: SchoolRole[];
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  customRoleIds?: string[];
 
   @IsBoolean()
   @IsOptional()

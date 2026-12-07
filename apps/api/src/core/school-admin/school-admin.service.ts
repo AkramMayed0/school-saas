@@ -21,6 +21,8 @@ import { getJwtSecret } from '../config/security-config';
 import {
   CustomFieldFilterInput,
   formatCustomFieldDisplayValue,
+  normalizeEnrollmentConfig,
+  SchoolEnrollmentConfig,
 } from '@school-saas/shared';
 import { AccessScopeService } from '../access-scope/access-scope.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -42,8 +44,10 @@ import {
   SwapTimetableSlotsDto,
   UpdateClassroomDto,
   UpdateClassroomPeriodsDto,
+  UpdateEnrollmentConfigDto,
   UpdateStaffDto,
   UpdateStudentDto,
+  UpdateStudentLifecycleDto,
   UpdateTimetableSlotDto,
 } from './dto/school-admin.dto';
 
@@ -608,6 +612,30 @@ export class SchoolAdminService {
     });
   }
 
+  async getEnrollmentConfig(schoolId: string): Promise<SchoolEnrollmentConfig> {
+    const school = await this.prisma.school.findUnique({
+      where: { id: schoolId },
+      select: { enrollmentConfig: true },
+    });
+    if (!school) {
+      throw new NotFoundException('School not found');
+    }
+    return normalizeEnrollmentConfig(school.enrollmentConfig);
+  }
+
+  async updateEnrollmentConfig(
+    schoolId: string,
+    dto: UpdateEnrollmentConfigDto,
+  ): Promise<SchoolEnrollmentConfig> {
+    const current = await this.getEnrollmentConfig(schoolId);
+    const next = normalizeEnrollmentConfig({ ...current, ...dto });
+    await this.prisma.school.update({
+      where: { id: schoolId },
+      data: { enrollmentConfig: next as unknown as Prisma.InputJsonValue },
+    });
+    return next;
+  }
+
   async rolloverAcademicYear(schoolId: string, dto: RolloverAcademicYearDto) {
     const sourceYear = await this.prisma.academicYear.findFirst({
       where: { id: dto.sourceYearId, schoolId },
@@ -619,6 +647,13 @@ export class SchoolAdminService {
     const copyClassrooms = dto.copyClassrooms !== false;
     const promoteStudents = dto.promoteStudents !== false;
     const repeatSet = new Set(dto.repeatStudentIds ?? []);
+    const school = await this.prisma.school.findUnique({
+      where: { id: schoolId },
+      select: { enrollmentConfig: true },
+    });
+    const enrollmentConfig = normalizeEnrollmentConfig(school?.enrollmentConfig);
+    const rolloverTargetStatus = enrollmentConfig.rolloverTargetStatus as StudentStatus;
+    const now = new Date();
 
     return this.prisma.$transaction(async (tx) => {
       await tx.academicYear.updateMany({
@@ -687,7 +722,7 @@ export class SchoolAdminService {
         for (const st of students) {
           if (!st.classroom) continue;
 
-          // Ensure historical enrollment exists for source year
+          // Archive source year enrollment snapshot
           await tx.studentEnrollment.upsert({
             where: {
               studentProfileId_academicYearId: {
@@ -695,13 +730,18 @@ export class SchoolAdminService {
                 academicYearId: sourceYear.id,
               },
             },
-            update: { classroomId: st.classroom.id, status: StudentStatus.ACTIVE },
+            update: {
+              classroomId: st.classroom.id,
+              status: StudentStatus.ARCHIVED,
+              archivedAt: now,
+            },
             create: {
               schoolId,
               studentProfileId: st.id,
               academicYearId: sourceYear.id,
               classroomId: st.classroom.id,
-              status: StudentStatus.ACTIVE,
+              status: StudentStatus.ARCHIVED,
+              archivedAt: now,
             },
           });
 
@@ -709,7 +749,7 @@ export class SchoolAdminService {
             const targetRoomId = oldToNewRoom.get(st.classroom.id) ?? null;
             await tx.studentProfile.update({
               where: { id: st.id },
-              data: { classroomId: targetRoomId },
+              data: { classroomId: targetRoomId, status: rolloverTargetStatus },
             });
             await tx.studentEnrollment.upsert({
               where: {
@@ -718,13 +758,22 @@ export class SchoolAdminService {
                   academicYearId: newYear.id,
                 },
               },
-              update: { classroomId: targetRoomId, status: StudentStatus.ACTIVE },
+              update: {
+                classroomId: targetRoomId,
+                status: rolloverTargetStatus,
+                ...(rolloverTargetStatus === StudentStatus.CONFIRMED
+                  ? { confirmedAt: now }
+                  : {}),
+              },
               create: {
                 schoolId,
                 studentProfileId: st.id,
                 academicYearId: newYear.id,
                 classroomId: targetRoomId,
-                status: StudentStatus.ACTIVE,
+                status: rolloverTargetStatus,
+                ...(rolloverTargetStatus === StudentStatus.CONFIRMED
+                  ? { confirmedAt: now }
+                  : {}),
               },
             });
             repeatedCount++;
@@ -771,7 +820,7 @@ export class SchoolAdminService {
 
             await tx.studentProfile.update({
               where: { id: st.id },
-              data: { classroomId: targetRoomId },
+              data: { classroomId: targetRoomId, status: rolloverTargetStatus },
             });
             await tx.studentEnrollment.upsert({
               where: {
@@ -780,13 +829,22 @@ export class SchoolAdminService {
                   academicYearId: newYear.id,
                 },
               },
-              update: { classroomId: targetRoomId, status: StudentStatus.ACTIVE },
+              update: {
+                classroomId: targetRoomId,
+                status: rolloverTargetStatus,
+                ...(rolloverTargetStatus === StudentStatus.CONFIRMED
+                  ? { confirmedAt: now }
+                  : {}),
+              },
               create: {
                 schoolId,
                 studentProfileId: st.id,
                 academicYearId: newYear.id,
                 classroomId: targetRoomId,
-                status: StudentStatus.ACTIVE,
+                status: rolloverTargetStatus,
+                ...(rolloverTargetStatus === StudentStatus.CONFIRMED
+                  ? { confirmedAt: now }
+                  : {}),
               },
             });
             promotedCount++;
@@ -875,18 +933,27 @@ export class SchoolAdminService {
     return this.prisma.schoolMembership.findMany({
       where: {
         schoolId,
-        roles: {
-          some: {
-            role: {
-              in: [
-                SchoolRole.SCHOOL_ADMIN,
-                SchoolRole.VICE_PRINCIPAL,
-                SchoolRole.SUPERVISOR,
-                SchoolRole.TEACHER,
-              ],
+        OR: [
+          {
+            roles: {
+              some: {
+                role: {
+                  in: [
+                    SchoolRole.SCHOOL_ADMIN,
+                    SchoolRole.VICE_PRINCIPAL,
+                    SchoolRole.SUPERVISOR,
+                    SchoolRole.TEACHER,
+                  ],
+                },
+              },
             },
           },
-        },
+          {
+            customRoles: {
+              some: {},
+            },
+          },
+        ],
       },
       include: {
         user: {
@@ -898,6 +965,19 @@ export class SchoolAdminService {
           },
         },
         roles: true,
+        customRoles: {
+          include: {
+            customRole: {
+              select: {
+                id: true,
+                key: true,
+                nameAr: true,
+                nameEn: true,
+                color: true,
+              },
+            },
+          },
+        },
         supervisorScopes: { include: { grade: true, classroom: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -931,14 +1011,36 @@ export class SchoolAdminService {
         },
       });
 
-      await tx.schoolMembershipRole.createMany({
-        data: dto.roles.map((role) => ({
-          membershipId: membership.id,
-          role,
-        })),
-      });
+      const roles = dto.roles ?? [];
+      if (roles.length === 0 && (!dto.customRoleIds || dto.customRoleIds.length === 0)) {
+        throw new BadRequestException('يجب تحديد دور واحد على الأقل للموظف');
+      }
 
-      if (dto.roles.includes(SchoolRole.SUPERVISOR)) {
+      if (roles.length > 0) {
+        await tx.schoolMembershipRole.createMany({
+          data: roles.map((role) => ({
+            membershipId: membership.id,
+            role,
+          })),
+        });
+      }
+
+      if (dto.customRoleIds && dto.customRoleIds.length > 0) {
+        const validCustomRoles = await tx.customRole.findMany({
+          where: { id: { in: dto.customRoleIds }, schoolId },
+          select: { id: true },
+        });
+        if (validCustomRoles.length > 0) {
+          await tx.schoolMembershipCustomRole.createMany({
+            data: validCustomRoles.map((cr) => ({
+              membershipId: membership.id,
+              customRoleId: cr.id,
+            })),
+          });
+        }
+      }
+
+      if (roles.includes(SchoolRole.SUPERVISOR)) {
         if (dto.allClassrooms) {
           await tx.supervisorScope.create({
             data: { membershipId: membership.id, allClassrooms: true },
@@ -964,7 +1066,8 @@ export class SchoolAdminService {
       return {
         membershipId: membership.id,
         user: { id: user.id, username: user.username, fullName: user.fullName },
-        roles: dto.roles,
+        roles,
+        customRoleIds: dto.customRoleIds ?? [],
       };
     });
   }
@@ -1279,6 +1382,11 @@ export class SchoolAdminService {
         },
       });
 
+      const enrollmentConfig = normalizeEnrollmentConfig(school.enrollmentConfig);
+      const initialStatus: StudentStatus =
+        dto.status ?? (enrollmentConfig.defaultNewStudentStatus as StudentStatus);
+      const now = new Date();
+
       const profile = await tx.studentProfile.create({
         data: {
           schoolId,
@@ -1288,6 +1396,7 @@ export class SchoolAdminService {
           parentInviteCode,
           inviteMaxUses: dto.inviteMaxUses ?? 2,
           initialPassword: null,
+          status: initialStatus,
           birthDate: dto.birthDate?.trim() || null,
           district: dto.district?.trim() || null,
           address: dto.address?.trim() || null,
@@ -1301,6 +1410,45 @@ export class SchoolAdminService {
           classroom: { include: { grade: true } },
         },
       });
+
+      const currentYear = await tx.academicYear.findFirst({
+        where: { schoolId, isCurrent: true },
+        select: { id: true },
+      });
+      if (currentYear) {
+        await tx.studentEnrollment.create({
+          data: {
+            schoolId,
+            studentProfileId: profile.id,
+            academicYearId: currentYear.id,
+            classroomId: dto.classroomId || null,
+            status: initialStatus,
+            ...(initialStatus === StudentStatus.CONFIRMED ? { confirmedAt: now } : {}),
+            ...(initialStatus === StudentStatus.ACTIVE
+              ? { confirmedAt: now, activatedAt: now }
+              : {}),
+          },
+        });
+      }
+
+      if (dto.withReservationFee) {
+        const feeAmount =
+          dto.reservationFeeAmount !== undefined
+            ? dto.reservationFeeAmount
+            : enrollmentConfig.reservationFeeAmount;
+        if (feeAmount > 0) {
+          await tx.feeInvoice.create({
+            data: {
+              schoolId,
+              studentProfileId: profile.id,
+              title: 'رسوم حجز مقعد',
+              amount: feeAmount,
+              dueDate: now,
+              status: InvoiceStatus.PENDING,
+            },
+          });
+        }
+      }
 
       return { user, profile };
     };
@@ -1487,6 +1635,136 @@ export class SchoolAdminService {
 
     const { initialPassword: _omitInitialPassword, ...safeUpdated } = updated;
     return safeUpdated;
+  }
+
+  async updateStudentLifecycle(
+    schoolId: string,
+    studentProfileId: string,
+    dto: UpdateStudentLifecycleDto,
+    actorUserId?: string,
+  ) {
+    const existing = await this.prisma.studentProfile.findFirst({
+      where: { id: studentProfileId, schoolId },
+      select: { id: true, status: true, classroomId: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Student not found in this school');
+    }
+
+    if (dto.classroomId) {
+      const room = await this.prisma.classroom.findFirst({
+        where: { id: dto.classroomId, schoolId },
+        select: { id: true },
+      });
+      if (!room) {
+        throw new BadRequestException('Invalid classroomId for this school');
+      }
+    }
+
+    const now = new Date();
+    const nextClassroomId =
+      dto.classroomId !== undefined ? dto.classroomId : existing.classroomId;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const profile = await tx.studentProfile.update({
+        where: { id: studentProfileId },
+        data: {
+          status: dto.status,
+          ...(dto.classroomId !== undefined ? { classroomId: dto.classroomId } : {}),
+          ...(dto.exitReason !== undefined
+            ? { exitReason: dto.exitReason?.trim() || null }
+            : {}),
+          ...(dto.responsiveness !== undefined
+            ? { responsiveness: dto.responsiveness?.trim() || null }
+            : {}),
+          ...(dto.certificateCollected !== undefined
+            ? { certificateCollected: dto.certificateCollected }
+            : {}),
+          ...(dto.statusNote !== undefined
+            ? { statusNote: dto.statusNote?.trim() || null }
+            : {}),
+          ...(dto.graduatedYear !== undefined
+            ? { graduatedYear: dto.graduatedYear?.trim() || null }
+            : {}),
+        },
+        include: {
+          user: { select: { id: true, username: true, fullName: true } },
+          classroom: { include: { grade: true } },
+        },
+      });
+
+      const currentYear = await tx.academicYear.findFirst({
+        where: { schoolId, isCurrent: true },
+        select: { id: true },
+      });
+
+      if (currentYear) {
+        await tx.studentEnrollment.upsert({
+          where: {
+            studentProfileId_academicYearId: {
+              studentProfileId,
+              academicYearId: currentYear.id,
+            },
+          },
+          update: {
+            status: dto.status,
+            classroomId: nextClassroomId,
+            ...(dto.exitReason !== undefined
+              ? { exitReason: dto.exitReason?.trim() || null }
+              : {}),
+            ...(dto.responsiveness !== undefined
+              ? { responsiveness: dto.responsiveness?.trim() || null }
+              : {}),
+            ...(dto.certificateCollected !== undefined
+              ? { certificateCollected: dto.certificateCollected }
+              : {}),
+            ...(dto.statusNote !== undefined
+              ? { statusNote: dto.statusNote?.trim() || null }
+              : {}),
+            ...(dto.status === StudentStatus.CONFIRMED ? { confirmedAt: now } : {}),
+            ...(dto.status === StudentStatus.ACTIVE ? { activatedAt: now } : {}),
+            ...(dto.status === StudentStatus.ARCHIVED ? { archivedAt: now } : {}),
+          },
+          create: {
+            schoolId,
+            studentProfileId,
+            academicYearId: currentYear.id,
+            classroomId: nextClassroomId,
+            status: dto.status,
+            exitReason: dto.exitReason?.trim() || null,
+            responsiveness: dto.responsiveness?.trim() || null,
+            certificateCollected: dto.certificateCollected ?? false,
+            statusNote: dto.statusNote?.trim() || null,
+            ...(dto.status === StudentStatus.CONFIRMED ? { confirmedAt: now } : {}),
+            ...(dto.status === StudentStatus.ACTIVE
+              ? { confirmedAt: now, activatedAt: now }
+              : {}),
+            ...(dto.status === StudentStatus.ARCHIVED ? { archivedAt: now } : {}),
+          },
+        });
+      }
+
+      return profile;
+    });
+
+    if (actorUserId) {
+      await this.auditLog.log({
+        schoolId,
+        actorUserId,
+        action: 'STUDENT_LIFECYCLE_UPDATED',
+        entityType: 'StudentProfile',
+        entityId: studentProfileId,
+        metadata: {
+          fromStatus: existing.status,
+          toStatus: dto.status,
+          exitReason: dto.exitReason ?? null,
+          responsiveness: dto.responsiveness ?? null,
+          certificateCollected: dto.certificateCollected ?? null,
+        },
+      });
+    }
+
+    return updated;
   }
 
   async regenerateParentCode(schoolId: string, studentProfileId: string) {
@@ -2024,11 +2302,33 @@ export class SchoolAdminService {
         }
       }
 
-      if (dto.roles && dto.roles.length > 0) {
+      if (dto.roles !== undefined) {
         await tx.schoolMembershipRole.deleteMany({ where: { membershipId } });
-        await tx.schoolMembershipRole.createMany({
-          data: dto.roles.map((role) => ({ membershipId, role })),
+        if (dto.roles.length > 0) {
+          await tx.schoolMembershipRole.createMany({
+            data: dto.roles.map((role) => ({ membershipId, role })),
+          });
+        }
+      }
+
+      if (dto.customRoleIds !== undefined) {
+        await tx.schoolMembershipCustomRole.deleteMany({
+          where: { membershipId },
         });
+        if (dto.customRoleIds.length > 0) {
+          const validCustomRoles = await tx.customRole.findMany({
+            where: { id: { in: dto.customRoleIds }, schoolId },
+            select: { id: true },
+          });
+          if (validCustomRoles.length > 0) {
+            await tx.schoolMembershipCustomRole.createMany({
+              data: validCustomRoles.map((cr) => ({
+                membershipId,
+                customRoleId: cr.id,
+              })),
+            });
+          }
+        }
       }
 
       return tx.schoolMembership.findUnique({
@@ -2043,6 +2343,19 @@ export class SchoolAdminService {
             },
           },
           roles: true,
+          customRoles: {
+            include: {
+              customRole: {
+                select: {
+                  id: true,
+                  key: true,
+                  nameAr: true,
+                  nameEn: true,
+                  color: true,
+                },
+              },
+            },
+          },
         },
       });
     });

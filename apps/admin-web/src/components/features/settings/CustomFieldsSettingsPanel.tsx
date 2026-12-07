@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { Archive, ArrowDown, ArrowUp, GripVertical, Lock, MoreHorizontal, Pencil, Plus, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { Locale } from '@/lib/design-tokens';
-import { Badge, Button, ErrorBanner, Input, Modal, Select, Surface } from '@/components/ui';
+import { Badge, Button, ErrorBanner, Input, Modal, PageHeader, Select, Surface } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
 import {
   CustomFieldOption,
@@ -501,11 +501,16 @@ export function CustomFieldsSettingsPanel({
       && (!visibilityFilter || field.visibility === visibilityFilter);
 
   return (
-    <Surface className="p-4 space-y-4">
-      <header className="border-b border-academic-border pb-4">
-        <h3 className="text-base font-semibold">{isAr ? 'تخصيص بيانات الطلاب' : 'Student customization'}</h3>
-        <p className="mt-1 text-xs text-academic-muted">{isAr ? 'إدارة استمارة التسجيل والحقول التي تظهر في دليل الطلاب.' : 'Manage enrollment fields and what appears in the student directory.'}</p>
-      </header>
+    <div className="space-y-4">
+      <PageHeader
+        title={isAr ? 'تخصيص بيانات الطلاب' : 'Student Customization'}
+        subtitle={
+          isAr
+            ? 'إدارة استمارة التسجيل والحقول التي تظهر في دليل الطلاب'
+            : 'Manage enrollment fields and what appears in the student directory'
+        }
+      />
+      <Surface className="p-4 space-y-4">
       <nav aria-label={isAr ? 'أقسام تخصيص الطلاب' : 'Customization sections'} className="flex flex-wrap gap-1 border-b border-academic-border">
         {VIEWS.map(([key, ar, en]) => (
           <button key={key} type="button" aria-current={view === key ? 'page' : undefined}
@@ -1465,6 +1470,7 @@ export function CustomFieldsSettingsPanel({
           </form>
         )}
       </Modal>
-    </Surface>
+      </Surface>
+    </div>
   );
 }

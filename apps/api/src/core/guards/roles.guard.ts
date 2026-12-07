@@ -8,11 +8,16 @@ import {
 import { Reflector } from '@nestjs/core';
 import { SchoolRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ROLES_KEY, SUPER_ADMIN_KEY } from '../decorators/roles.decorator';
+import {
+  PERMISSIONS_KEY,
+  ROLES_KEY,
+  SUPER_ADMIN_KEY,
+} from '../decorators/roles.decorator';
+import { resolveEffectivePermissions } from '../roles/custom-roles.service';
 
 /**
- * Enforces Super Admin and per-school RBAC roles using SchoolMembership.
- * Populates `request.schoolId` and `request.schoolRoles` for downstream handlers.
+ * Enforces Super Admin, per-school RBAC roles, and CustomRole permissions using SchoolMembership.
+ * Populates `request.schoolId`, `request.schoolRoles`, and `request.schoolPermissions`.
  */
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -32,6 +37,11 @@ export class RolesGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
 
+    const requiredPermissions = this.reflector.getAllAndOverride<string[]>(
+      PERMISSIONS_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
     const request = context.switchToHttp().getRequest();
     const user = request.user;
 
@@ -46,7 +56,11 @@ export class RolesGuard implements CanActivate {
       return true;
     }
 
-    if (!requiredRoles || requiredRoles.length === 0) {
+    const hasRoleConstraint = !!requiredRoles && requiredRoles.length > 0;
+    const hasPermConstraint =
+      !!requiredPermissions && requiredPermissions.length > 0;
+
+    if (!hasRoleConstraint && !hasPermConstraint) {
       return true;
     }
 
@@ -68,6 +82,18 @@ export class RolesGuard implements CanActivate {
       },
       include: {
         roles: true,
+        customRoles: {
+          include: {
+            customRole: {
+              select: {
+                id: true,
+                key: true,
+                isActive: true,
+                permissions: true,
+              },
+            },
+          },
+        },
         school: { select: { isActive: true } },
       },
     });
@@ -77,14 +103,26 @@ export class RolesGuard implements CanActivate {
     }
 
     const userRoles = membership.roles.map((r) => r.role);
-    const hasRole = requiredRoles.some((role) => userRoles.includes(role));
+    const effectivePermissions = resolveEffectivePermissions(
+      userRoles,
+      membership.customRoles.map((cr) => cr.customRole),
+    );
+    const permSet = new Set(effectivePermissions);
 
-    if (!hasRole) {
+    const matchesRole = hasRoleConstraint
+      ? requiredRoles!.some((role) => userRoles.includes(role))
+      : false;
+    const matchesPerm = hasPermConstraint
+      ? requiredPermissions!.some((perm) => permSet.has(perm))
+      : false;
+
+    if (!matchesRole && !matchesPerm) {
       throw new ForbiddenException('Insufficient permissions in this school');
     }
 
     request.schoolId = schoolId;
     request.schoolRoles = userRoles;
+    request.schoolPermissions = effectivePermissions;
     request.membershipId = membership.id;
     return true;
   }

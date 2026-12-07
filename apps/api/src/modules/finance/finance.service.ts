@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { InvoiceStatus, SchoolRole } from '@prisma/client';
+import { InvoiceStatus, SchoolRole, StudentStatus } from '@prisma/client';
 import { AccessScopeService } from '../../core/access-scope/access-scope.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -38,7 +38,7 @@ export class FinanceService {
 
   async createBulkClassroomInvoices(schoolId: string, dto: CreateBulkInvoiceDto) {
     const students = await this.prisma.studentProfile.findMany({
-      where: { schoolId, classroomId: dto.classroomId },
+      where: { schoolId, classroomId: dto.classroomId, status: StudentStatus.ACTIVE },
       select: { id: true },
     });
     if (students.length === 0) {

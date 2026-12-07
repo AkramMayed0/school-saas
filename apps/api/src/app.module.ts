@@ -4,6 +4,7 @@ import { AccessScopeModule } from './core/access-scope/access-scope.module';
 import { AuditLogModule } from './core/audit-log/audit-log.module';
 import { AuthModule } from './core/auth/auth.module';
 import { CustomFieldsModule } from './core/custom-fields/custom-fields.module';
+import { CustomRolesModule } from './core/roles/custom-roles.module';
 import { SchoolAdminModule } from './core/school-admin/school-admin.module';
 import { TenantsModule } from './core/tenants/tenants.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
@@ -21,6 +22,7 @@ import { PrismaModule } from './prisma/prisma.module';
     AccessScopeModule,
     AuditLogModule,
     CustomFieldsModule,
+    CustomRolesModule,
     AuthModule,
     TenantsModule,
     SchoolAdminModule,

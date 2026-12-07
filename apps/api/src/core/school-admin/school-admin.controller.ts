@@ -18,7 +18,7 @@ import type { Response } from 'express';
 import { SchoolRole, StudentStatus } from '@prisma/client';
 import type { CustomFieldFilterInput } from '@school-saas/shared';
 import { AuthUserPayload, CurrentUser } from '../decorators/current-user.decorator';
-import { Roles } from '../decorators/roles.decorator';
+import { RequirePermission, Roles } from '../decorators/roles.decorator';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RateLimit, RateLimitGuard } from '../guards/rate-limit.guard';
 import { RolesGuard } from '../guards/roles.guard';
@@ -37,8 +37,10 @@ import {
   SwapTimetableSlotsDto,
   UpdateClassroomDto,
   UpdateClassroomPeriodsDto,
+  UpdateEnrollmentConfigDto,
   UpdateStaffDto,
   UpdateStudentDto,
+  UpdateStudentLifecycleDto,
   UpdateTimetableSlotDto,
 } from './dto/school-admin.dto';
 import { SchoolAdminService } from './school-admin.service';
@@ -55,6 +57,7 @@ export class SchoolAdminController {
     SchoolRole.SUPERVISOR,
     SchoolRole.TEACHER,
   )
+  @RequirePermission('overview.view', 'academic.view')
   @Get('overview')
   getOverview(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -128,6 +131,21 @@ export class SchoolAdminController {
     return this.schoolAdminService.getSmartAlerts(req.schoolId, user.userId);
   }
 
+  @RequirePermission('academic.view', 'students.view', 'custom_fields.manage')
+  @Get('enrollment-config')
+  getEnrollmentConfig(@Req() req: { schoolId: string }) {
+    return this.schoolAdminService.getEnrollmentConfig(req.schoolId);
+  }
+
+  @RequirePermission('academic.manage', 'custom_fields.manage')
+  @Put('enrollment-config')
+  updateEnrollmentConfig(
+    @Req() req: { schoolId: string },
+    @Body() dto: UpdateEnrollmentConfigDto,
+  ) {
+    return this.schoolAdminService.updateEnrollmentConfig(req.schoolId, dto);
+  }
+
   @Post('academic-years')
   createAcademicYear(
     @Req() req: { schoolId: string },
@@ -179,21 +197,25 @@ export class SchoolAdminController {
     return this.schoolAdminService.deleteClassroom(req.schoolId, id);
   }
 
+  @RequirePermission('staff.view', 'staff.manage')
   @Get('staff')
   listStaff(@Req() req: { schoolId: string }) {
     return this.schoolAdminService.listStaff(req.schoolId);
   }
 
+  @RequirePermission('staff.manage')
   @Post('staff')
   createStaff(@Req() req: { schoolId: string }, @Body() dto: CreateStaffDto) {
     return this.schoolAdminService.createStaff(req.schoolId, dto);
   }
 
+  @RequirePermission('parents.view', 'parents.manage')
   @Get('parents')
   listParents(@Req() req: { schoolId: string }) {
     return this.schoolAdminService.listParents(req.schoolId);
   }
 
+  @RequirePermission('parents.manage')
   @Post('parents/:userId/reset-password')
   resetParentPassword(
     @Req() req: { schoolId: string },
@@ -330,6 +352,7 @@ export class SchoolAdminController {
     SchoolRole.SUPERVISOR,
     SchoolRole.TEACHER,
   )
+  @RequirePermission('students.view')
   @Get('students')
   listStudents(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -358,6 +381,7 @@ export class SchoolAdminController {
     );
   }
 
+  @RequirePermission('students.create')
   @Post('students')
   createStudent(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -372,6 +396,7 @@ export class SchoolAdminController {
     );
   }
 
+  @RequirePermission('students.edit')
   @Patch('students/:id')
   updateStudent(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -385,6 +410,22 @@ export class SchoolAdminController {
       dto,
       user.userId,
       req.schoolRoles,
+    );
+  }
+
+  @RequirePermission('students.edit')
+  @Patch('students/:id/lifecycle')
+  updateStudentLifecycle(
+    @Req() req: { schoolId: string },
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: UpdateStudentLifecycleDto,
+  ) {
+    return this.schoolAdminService.updateStudentLifecycle(
+      req.schoolId,
+      id,
+      dto,
+      user.userId,
     );
   }
 
@@ -415,6 +456,7 @@ export class SchoolAdminController {
 
   @UseGuards(RateLimitGuard)
   @RateLimit(10, 60)
+  @RequirePermission('students.import')
   @Post('students/bulk')
   @Header('Cache-Control', 'no-store')
   bulkImportStudents(
@@ -430,6 +472,7 @@ export class SchoolAdminController {
     );
   }
 
+  @RequirePermission('staff.manage')
   @Patch('staff/:id')
   updateStaff(
     @Req() req: { schoolId: string },

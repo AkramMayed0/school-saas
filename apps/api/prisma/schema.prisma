@@ -30,9 +30,14 @@ enum SchoolRole {
 }
 
 enum StudentStatus {
+  PROVISIONAL
+  UNCONFIRMED
+  CONFIRMED
   ACTIVE
+  INACTIVE
   GRADUATED
   TRANSFERRED
+  ARCHIVED
 }
 
 model School {
@@ -41,9 +46,10 @@ model School {
   slug      String   @unique
   code      String   @unique // Short code used for student/school identification
   logoUrl       String?
-  isActive      Boolean  @default(true)
-  gradingConfig Json?
-  createdAt     DateTime @default(now())
+  isActive         Boolean  @default(true)
+  gradingConfig    Json?
+  enrollmentConfig Json?
+  createdAt        DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   modules            SchoolModule[]
@@ -65,6 +71,7 @@ model School {
   timetableSlots         TimetableSlot[]
   customFieldDefinitions CustomFieldDefinition[]
   fieldOverrides         SchoolFieldOverride[]
+  customRoles            CustomRole[]
 }
 
 model ModuleDefinition {
@@ -134,6 +141,7 @@ model SchoolMembership {
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   school           School                 @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   roles            SchoolMembershipRole[]
+  customRoles      SchoolMembershipCustomRole[]
   supervisorScopes SupervisorScope[]
 
   @@unique([userId, schoolId])
@@ -149,6 +157,44 @@ model SchoolMembershipRole {
 
   @@unique([membershipId, role])
   @@index([membershipId])
+}
+
+model CustomRole {
+  id           String   @id @default(cuid())
+  schoolId     String
+  key          String?
+  nameAr       String
+  nameEn       String
+  description  String?  @db.Text
+  color        String   @default("#4F46E5")
+  parentRoleId String?
+  permissions  Json
+  isSystem     Boolean  @default(false)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  school      School                       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  parentRole  CustomRole?                  @relation("RoleHierarchy", fields: [parentRoleId], references: [id], onDelete: SetNull)
+  childRoles  CustomRole[]                 @relation("RoleHierarchy")
+  memberships SchoolMembershipCustomRole[]
+
+  @@unique([schoolId, key])
+  @@index([schoolId])
+  @@index([parentRoleId])
+}
+
+model SchoolMembershipCustomRole {
+  id           String @id @default(cuid())
+  membershipId String
+  customRoleId String
+
+  membership SchoolMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  customRole CustomRole       @relation(fields: [customRoleId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, customRoleId])
+  @@index([membershipId])
+  @@index([customRoleId])
 }
 
 model SupervisorScope {
@@ -268,9 +314,13 @@ model StudentProfile {
   parentInviteCode String        @unique
   inviteMaxUses    Int           @default(2)
   inviteUsesCount  Int           @default(0)
-  status           StudentStatus @default(ACTIVE)
-  graduatedYear    String?
-  customFields     Json?
+  status               StudentStatus @default(ACTIVE)
+  graduatedYear        String?
+  exitReason           String?
+  responsiveness       String?
+  certificateCollected Boolean       @default(false)
+  statusNote           String?       @db.Text
+  customFields         Json?
   version          Int           @default(1)
 
   school            School               @relation(fields: [schoolId], references: [id], onDelete: Cascade)
@@ -297,8 +347,15 @@ model StudentEnrollment {
   studentProfileId String
   academicYearId   String
   classroomId      String?
-  status           StudentStatus @default(ACTIVE)
-  createdAt        DateTime      @default(now())
+  status               StudentStatus @default(ACTIVE)
+  exitReason           String?
+  responsiveness       String?
+  certificateCollected Boolean       @default(false)
+  statusNote           String?       @db.Text
+  confirmedAt          DateTime?
+  activatedAt          DateTime?
+  archivedAt           DateTime?
+  createdAt            DateTime      @default(now())
 
   studentProfile StudentProfile @relation(fields: [studentProfileId], references: [id], onDelete: Cascade)
   academicYear   AcademicYear   @relation(fields: [academicYearId], references: [id], onDelete: Cascade)

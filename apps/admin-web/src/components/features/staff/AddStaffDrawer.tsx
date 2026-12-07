@@ -1,16 +1,31 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { Locale } from '@/lib/design-tokens';
 import { Button, Drawer, ErrorBanner, Input } from '@/components/ui';
+import type { CustomRoleItem } from '@/components/features/roles/RolesTreePanel';
 
-const ROLE_OPTIONS = [
-  { value: 'TEACHER', ar: 'معلم', en: 'Teacher' },
-  { value: 'SUPERVISOR', ar: 'مشرف', en: 'Supervisor' },
-  { value: 'VICE_PRINCIPAL', ar: 'وكيل', en: 'Vice Principal' },
-  { value: 'SCHOOL_ADMIN', ar: 'مدير مدرسة', en: 'School Admin' },
-];
+const LEGACY_ROLE_KEYS = new Set([
+  'SCHOOL_ADMIN',
+  'VICE_PRINCIPAL',
+  'SUPERVISOR',
+  'TEACHER',
+]);
+
+function deriveLegacyRoles(
+  selectedIds: string[],
+  customRoles: CustomRoleItem[],
+): string[] {
+  const out = new Set<string>();
+  for (const id of selectedIds) {
+    const cr = customRoles.find((r) => r.id === id);
+    if (cr?.key && LEGACY_ROLE_KEYS.has(cr.key)) {
+      out.add(cr.key);
+    }
+  }
+  return Array.from(out);
+}
 
 export function AddStaffDrawer({
   open,
@@ -33,20 +48,39 @@ export function AddStaffDrawer({
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [roles, setRoles] = useState<string[]>(['TEACHER']);
+  const [availableCustomRoles, setAvailableCustomRoles] = useState<CustomRoleItem[]>([]);
+  const [customRoleIds, setCustomRoleIds] = useState<string[]>([]);
   const [allClassrooms, setAllClassrooms] = useState(true);
   const [selectedGradeIds, setSelectedGradeIds] = useState<string[]>([]);
   const [selectedClassroomIds, setSelectedClassroomIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  function toggleRole(role: string) {
-    setRoles((prev) =>
-      prev.includes(role)
+  useEffect(() => {
+    if (!open || !schoolId) return;
+    apiFetch<CustomRoleItem[]>('/roles', { schoolId })
+      .then((list) => {
+        const activeList = list.filter((r) => r.isActive);
+        setAvailableCustomRoles(activeList);
+        setCustomRoleIds((prev) => {
+          if (prev.length > 0) return prev;
+          const teacher = activeList.find((r) => r.key === 'TEACHER');
+          return teacher ? [teacher.id] : activeList[0] ? [activeList[0].id] : [];
+        });
+      })
+      .catch(() => setAvailableCustomRoles([]));
+  }, [open, schoolId]);
+
+  const derivedRoles = deriveLegacyRoles(customRoleIds, availableCustomRoles);
+  const hasSupervisor = derivedRoles.includes('SUPERVISOR');
+
+  function toggleCustomRole(roleId: string) {
+    setCustomRoleIds((prev) =>
+      prev.includes(roleId)
         ? prev.length > 1
-          ? prev.filter((r) => r !== role)
+          ? prev.filter((id) => id !== roleId)
           : prev
-        : [...prev, role],
+        : [...prev, roleId],
     );
   }
 
@@ -69,8 +103,9 @@ export function AddStaffDrawer({
           fullName,
           username,
           password,
-          roles,
-          ...(roles.includes('SUPERVISOR')
+          roles: derivedRoles,
+          customRoleIds,
+          ...(hasSupervisor
             ? {
                 allClassrooms,
                 gradeIds: allClassrooms ? undefined : selectedGradeIds,
@@ -82,7 +117,7 @@ export function AddStaffDrawer({
       setFullName('');
       setUsername('');
       setPassword('');
-      setRoles(['TEACHER']);
+      setCustomRoleIds([]);
       setAllClassrooms(true);
       setSelectedGradeIds([]);
       setSelectedClassroomIds([]);
@@ -161,30 +196,34 @@ export function AddStaffDrawer({
 
         <div>
           <label className="block text-[12px] font-medium mb-1.5">
-            {isAr ? 'الأدوار والصلاحيات *' : 'Roles & Permissions *'}
+            {isAr ? 'الأدوار والصلاحيات (من الشجرة) *' : 'Roles (from Tree) *'}
           </label>
           <div className="grid grid-cols-2 gap-2">
-            {ROLE_OPTIONS.map((opt) => {
-              const active = roles.includes(opt.value);
+            {availableCustomRoles.map((cr) => {
+              const active = customRoleIds.includes(cr.id);
               return (
                 <button
-                  key={opt.value}
+                  key={cr.id}
                   type="button"
-                  onClick={() => toggleRole(opt.value)}
-                  className={`p-2 rounded-[4px] border text-[12px] font-medium text-start transition-colors ${
+                  onClick={() => toggleCustomRole(cr.id)}
+                  className={`p-2 rounded-[4px] border text-[12px] font-medium text-start flex items-center gap-2 transition-colors ${
                     active
                       ? 'bg-academic-selected border-academic-primary text-academic-primary'
                       : 'bg-academic-surface border-academic-border text-academic-muted hover:text-academic-text'
                   }`}
                 >
-                  {isAr ? opt.ar : opt.en}
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: cr.color }}
+                  />
+                  <span className="truncate">{isAr ? cr.nameAr : cr.nameEn}</span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {roles.includes('SUPERVISOR') && (
+        {hasSupervisor && (
           <div className="p-3 rounded-[4px] border border-academic-border bg-academic-bg/40 space-y-2">
             <p className="text-[12px] font-semibold text-academic-text">
               {isAr ? 'نطاق الإشراف' : 'Supervisor Scope'}
