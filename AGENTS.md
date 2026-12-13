@@ -1,6 +1,6 @@
-# AGENTS.md (PROPOSED DRAFT — Pending Approval by Akram)
+# AGENTS.md — Minimum Engineering Rules
 
-> **Status:** `PROPOSED` — This document is a draft for review and approval by **Akram** (`@AkramMayed0`). It is **not yet adopted** as active team policy until approved and promoted to `AGENTS.md`.
+> **Status:** `APPROVED` — Approved by **Akram** (`@AkramMayed0`).
 
 ## Purpose
 This document defines the **Minimum Engineering Rules** for contributors and coding agents working on `school-saas` (`apps/api`, `apps/admin-web`, `apps/app`, `packages/shared`).
@@ -8,9 +8,9 @@ This document defines the **Minimum Engineering Rules** for contributors and cod
 ---
 
 ## 1. Branching, PRs & CI Gates
-1. **Protect `main`:** All changes to `main` must go through a Pull Request reviewed by `@AkramMayed0` (see [.github/CODEOWNERS](../../.github/CODEOWNERS)).
-2. **CI Must Pass:** The `verify` job in [.github/workflows/ci.yml](../../.github/workflows/ci.yml) must pass (`prisma:generate`, `prisma validate`, `prisma migrate deploy`, `prisma migrate diff --exit-code`, `pnpm typecheck`, `pnpm --filter @school-saas/api test`, `pnpm --filter @school-saas/admin-web lint`, and production builds).
-3. **PR Evidence Required:** Every PR must complete [.github/PULL_REQUEST_TEMPLATE.md](../../.github/PULL_REQUEST_TEMPLATE.md) with the Task ID, Changed Files, actual test command outputs, security/isolation checks, and scope boundary confirmation.
+1. **Protect `main`:** All changes to `main` must go through a Pull Request reviewed by `@AkramMayed0` (see [.github/CODEOWNERS](.github/CODEOWNERS)).
+2. **CI Must Pass:** The `verify` job in [.github/workflows/ci.yml](.github/workflows/ci.yml) must pass (`prisma:generate`, `prisma validate`, `prisma migrate deploy`, `prisma migrate diff --exit-code`, `pnpm typecheck`, `pnpm --filter @school-saas/api test`, `pnpm --filter @school-saas/admin-web lint`, and production builds).
+3. **PR Evidence Required:** Every PR must complete [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) with the Task ID, Changed Files, actual test command outputs, security/isolation checks, and scope boundary confirmation.
 
 ## 2. Security & Multi-Tenant Isolation Rules (Mandatory)
 1. **Authorization (`@RequirePermission` + Guard Execution):**
