@@ -109,7 +109,7 @@ export class CustomRolesService {
       const parentId = keyToId.get(tpl.parentKey);
       if (roleId && parentId) {
         await this.prisma.customRole.update({
-          where: { id: roleId },
+          where: { id: roleId, schoolId },
           data: { parentRoleId: parentId },
         });
       }
@@ -231,6 +231,13 @@ export class CustomRolesService {
       throw new NotFoundException('الدور غير موجود');
     }
 
+    if (
+      (existing.isSystem || existing.key === 'SCHOOL_ADMIN') &&
+      dto.isActive === false
+    ) {
+      throw new BadRequestException('لا يمكن تعطيل الدور الأساسي للنظام');
+    }
+
     const parentRoleId =
       dto.parentRoleId !== undefined
         ? await this.validateParentRole(schoolId, dto.parentRoleId, roleId)
@@ -244,7 +251,7 @@ export class CustomRolesService {
         : (existing.permissions as string[]);
 
     const updated = await this.prisma.customRole.update({
-      where: { id: roleId },
+      where: { id: roleId, schoolId },
       data: {
         nameAr: dto.nameAr !== undefined ? dto.nameAr.trim() : existing.nameAr,
         nameEn: dto.nameEn !== undefined ? dto.nameEn.trim() : existing.nameEn,
@@ -286,7 +293,7 @@ export class CustomRolesService {
       );
     }
 
-    await this.prisma.customRole.delete({ where: { id: roleId } });
+    await this.prisma.customRole.delete({ where: { id: roleId, schoolId } });
     return { deleted: true, id: roleId };
   }
 }

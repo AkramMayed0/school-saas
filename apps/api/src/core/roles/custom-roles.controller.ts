@@ -22,6 +22,8 @@ import { CreateCustomRoleDto, UpdateCustomRoleDto } from './dto/custom-roles.dto
 export class CustomRolesController {
   constructor(private readonly customRolesService: CustomRolesService) {}
 
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('roles.manage', 'staff.view', 'staff.manage')
   @Get('tree-catalog')
   getCatalog() {
     return this.customRolesService.getCatalog();

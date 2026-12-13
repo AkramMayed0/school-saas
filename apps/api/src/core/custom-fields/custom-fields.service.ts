@@ -517,7 +517,7 @@ export class CustomFieldsService {
     }
 
     const updated = await this.prisma.customFieldDefinition.update({
-      where: { id },
+      where: { id, schoolId },
       data: {
         ...(dto.labelAr !== undefined ? { labelAr: dto.labelAr.trim() } : {}),
         ...(dto.labelEn !== undefined
@@ -592,7 +592,7 @@ export class CustomFieldsService {
     this.assertSupportedEntity(existing.entityType);
 
     const updated = await this.prisma.customFieldDefinition.update({
-      where: { id },
+      where: { id, schoolId },
       data: { isActive: false },
     });
 

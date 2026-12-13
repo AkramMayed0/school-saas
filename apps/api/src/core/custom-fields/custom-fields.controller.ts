@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { CustomFieldEntity, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../decorators/current-user.decorator';
-import { Roles } from '../decorators/roles.decorator';
+import { RequirePermission, Roles } from '../decorators/roles.decorator';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RateLimit, RateLimitGuard } from '../guards/rate-limit.guard';
 import { RolesGuard } from '../guards/roles.guard';
@@ -66,6 +66,7 @@ export class CustomFieldsController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('custom_fields.manage')
   @RateLimit(30, 60)
   @Post()
   createDefinition(
@@ -81,6 +82,7 @@ export class CustomFieldsController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('custom_fields.manage')
   @RateLimit(30, 60)
   @Patch('reorder')
   reorderDefinitions(
@@ -96,6 +98,7 @@ export class CustomFieldsController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('custom_fields.manage')
   @RateLimit(40, 60)
   @Patch(':id')
   updateDefinition(
@@ -113,6 +116,7 @@ export class CustomFieldsController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('custom_fields.manage')
   @RateLimit(20, 60)
   @Delete(':id')
   archiveDefinition(
@@ -128,6 +132,7 @@ export class CustomFieldsController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('custom_fields.manage')
   @RateLimit(20, 60)
   @Put('overrides')
   upsertOverrides(
@@ -143,6 +148,7 @@ export class CustomFieldsController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('custom_fields.manage')
   @RateLimit(10, 60)
   @Post('apply-preset')
   applyPreset(
@@ -158,6 +164,7 @@ export class CustomFieldsController {
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('custom_fields.manage')
   @RateLimit(5, 60)
   @Post('migrate-options')
   migrateLegacyOptions(
