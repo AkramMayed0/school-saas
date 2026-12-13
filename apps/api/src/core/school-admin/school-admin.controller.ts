@@ -143,10 +143,15 @@ export class SchoolAdminController {
   @RequirePermission('academic.manage', 'custom_fields.manage')
   @Put('enrollment-config')
   updateEnrollmentConfig(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @CurrentUser() user: AuthUserPayload,
     @Body() dto: UpdateEnrollmentConfigDto,
   ) {
-    return this.schoolAdminService.updateEnrollmentConfig(req.schoolId, dto);
+    return this.schoolAdminService.updateEnrollmentConfig(req.schoolId, dto, {
+      actorUserId: user.userId,
+      ipAddress: req.ip ?? null,
+      userAgent: typeof req.headers?.['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
   }
 
   @Post('academic-years')
@@ -654,9 +659,14 @@ export class SchoolAdminController {
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @Put('student-policy')
   updateStudentPolicy(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @CurrentUser() user: AuthUserPayload,
     @Body() dto: UpdateStudentPolicyDto,
   ) {
-    return this.schoolAdminService.updateStudentPolicy(req.schoolId, dto);
+    return this.schoolAdminService.updateStudentPolicy(req.schoolId, dto, {
+      actorUserId: user.userId,
+      ipAddress: req.ip ?? null,
+      userAgent: typeof req.headers?.['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
   }
 }

@@ -10,6 +10,8 @@ import {
   PERMISSION_TREE,
 } from '@school-saas/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import type { AuditActorContext } from '../custom-fields/custom-fields.service';
 import { CreateCustomRoleDto, UpdateCustomRoleDto } from './dto/custom-roles.dto';
 
 const VALID_PERMISSIONS = new Set(ALL_PERMISSION_KEYS);
@@ -65,7 +67,10 @@ export function resolveEffectivePermissions(
 
 @Injectable()
 export class CustomRolesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditLog: AuditLogService,
+  ) {}
 
   getCatalog() {
     return {
@@ -194,26 +199,60 @@ export class CustomRolesService {
     return parent.id;
   }
 
-  async createRole(schoolId: string, dto: CreateCustomRoleDto) {
+  async createRole(
+    schoolId: string,
+    dto: CreateCustomRoleDto,
+    actor?: AuditActorContext,
+  ) {
     await this.ensureDefaultRoles(schoolId);
     const parentRoleId = await this.validateParentRole(schoolId, dto.parentRoleId);
     const permissions = sanitizePermissions(dto.permissions);
 
-    const created = await this.prisma.customRole.create({
-      data: {
-        schoolId,
-        nameAr: dto.nameAr.trim(),
-        nameEn: dto.nameEn.trim(),
-        description: dto.description?.trim() || null,
-        color: dto.color?.trim() || '#4F46E5',
-        parentRoleId,
-        permissions,
-        isSystem: false,
-        isActive: true,
-      },
-      include: {
-        _count: { select: { memberships: true } },
-      },
+    const created = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.customRole.create({
+        data: {
+          schoolId,
+          nameAr: dto.nameAr.trim(),
+          nameEn: dto.nameEn.trim(),
+          description: dto.description?.trim() || null,
+          color: dto.color?.trim() || '#4F46E5',
+          parentRoleId,
+          permissions,
+          isSystem: false,
+          isActive: true,
+        },
+        include: {
+          _count: { select: { memberships: true } },
+        },
+      });
+
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'CUSTOM_ROLE_CREATED',
+            entityType: 'CustomRole',
+            entityId: row.id,
+            metadata: {
+              before: null,
+              after: {
+                id: row.id,
+                nameAr: row.nameAr,
+                nameEn: row.nameEn,
+                parentRoleId: row.parentRoleId,
+                permissions,
+                isActive: row.isActive,
+              },
+            },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
+
+      return row;
     });
 
     return {
@@ -223,7 +262,12 @@ export class CustomRolesService {
     };
   }
 
-  async updateRole(schoolId: string, roleId: string, dto: UpdateCustomRoleDto) {
+  async updateRole(
+    schoolId: string,
+    roleId: string,
+    dto: UpdateCustomRoleDto,
+    actor?: AuditActorContext,
+  ) {
     const existing = await this.prisma.customRole.findFirst({
       where: { id: roleId, schoolId },
     });
@@ -250,23 +294,58 @@ export class CustomRolesService {
           : sanitizePermissions(dto.permissions)
         : (existing.permissions as string[]);
 
-    const updated = await this.prisma.customRole.update({
-      where: { id: roleId, schoolId },
-      data: {
-        nameAr: dto.nameAr !== undefined ? dto.nameAr.trim() : existing.nameAr,
-        nameEn: dto.nameEn !== undefined ? dto.nameEn.trim() : existing.nameEn,
-        description:
-          dto.description !== undefined
-            ? dto.description.trim() || null
-            : existing.description,
-        color: dto.color !== undefined ? dto.color.trim() : existing.color,
-        parentRoleId,
-        permissions,
-        isActive: dto.isActive !== undefined ? dto.isActive : existing.isActive,
-      },
-      include: {
-        _count: { select: { memberships: true } },
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.customRole.update({
+        where: { id: roleId, schoolId },
+        data: {
+          nameAr: dto.nameAr !== undefined ? dto.nameAr.trim() : existing.nameAr,
+          nameEn: dto.nameEn !== undefined ? dto.nameEn.trim() : existing.nameEn,
+          description:
+            dto.description !== undefined
+              ? dto.description.trim() || null
+              : existing.description,
+          color: dto.color !== undefined ? dto.color.trim() : existing.color,
+          parentRoleId,
+          permissions,
+          isActive: dto.isActive !== undefined ? dto.isActive : existing.isActive,
+        },
+        include: {
+          _count: { select: { memberships: true } },
+        },
+      });
+
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'CUSTOM_ROLE_UPDATED',
+            entityType: 'CustomRole',
+            entityId: row.id,
+            metadata: {
+              before: {
+                nameAr: existing.nameAr,
+                nameEn: existing.nameEn,
+                parentRoleId: existing.parentRoleId,
+                permissions: existing.permissions,
+                isActive: existing.isActive,
+              },
+              after: {
+                nameAr: row.nameAr,
+                nameEn: row.nameEn,
+                parentRoleId: row.parentRoleId,
+                permissions,
+                isActive: row.isActive,
+              },
+            },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
+
+      return row;
     });
 
     return {
@@ -276,7 +355,11 @@ export class CustomRolesService {
     };
   }
 
-  async deleteRole(schoolId: string, roleId: string) {
+  async deleteRole(
+    schoolId: string,
+    roleId: string,
+    actor?: AuditActorContext,
+  ) {
     const existing = await this.prisma.customRole.findFirst({
       where: { id: roleId, schoolId },
       include: { _count: { select: { memberships: true } } },
@@ -293,7 +376,32 @@ export class CustomRolesService {
       );
     }
 
-    await this.prisma.customRole.delete({ where: { id: roleId, schoolId } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.customRole.delete({ where: { id: roleId, schoolId } });
+
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'CUSTOM_ROLE_DELETED',
+            entityType: 'CustomRole',
+            entityId: roleId,
+            metadata: {
+              before: {
+                nameAr: existing.nameAr,
+                nameEn: existing.nameEn,
+                permissions: existing.permissions,
+              },
+              after: null,
+            },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
+    });
     return { deleted: true, id: roleId };
   }
 }

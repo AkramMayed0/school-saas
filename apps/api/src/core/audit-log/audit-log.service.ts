@@ -9,6 +9,7 @@ export interface AuditLogInput {
   entityType: string;
   entityId?: string | null;
   metadata?: Record<string, unknown>;
+  sensitiveKeys?: string[];
   ipAddress?: string | null;
   userAgent?: string | null;
 }
@@ -24,6 +25,11 @@ const SENSITIVE_META_KEYS = new Set([
   'accesstoken',
   'refreshtoken',
   'secret',
+  'apikey',
+  'privatekey',
+  'accesskey',
+  'clientsecret',
+  'webhooksecret',
   'national_id',
   'medical_notes',
   'emergency_phone',
@@ -32,14 +38,12 @@ const SENSITIVE_META_KEYS = new Set([
 ]);
 
 const SENSITIVE_KEY_PATTERN =
-  /pass|secret|token|credential|auth|phone|mobile|email|address|birth|ssn|national|iqama|medical|health|blood|allergy|diagnosis|salary|fee|bank|iban|card/i;
+  /pass|secret|token|credential|auth|api[_-]?key|private[_-]?key|access[_-]?key|phone|mobile|email|address|birth|ssn|national|iqama|medical|health|blood|allergy|diagnosis|salary|fee|bank|iban|card/i;
 
 const RAW_VALUE_CONTAINERS = new Set([
   'customfields',
   'values',
   'rawvalues',
-  'before',
-  'after',
   'payload',
 ]);
 
@@ -47,12 +51,16 @@ const RAW_VALUE_CONTAINERS = new Set([
 export class AuditLogService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async log(input: AuditLogInput): Promise<void> {
+  async log(input: AuditLogInput, tx?: Prisma.TransactionClient): Promise<void> {
+    const extraSensitive = new Set(
+      (input.sensitiveKeys ?? []).map((k) => k.toLowerCase()),
+    );
     const safeMeta = input.metadata
-      ? this.sanitizeMetadata(input.metadata)
+      ? this.sanitizeMetadata(input.metadata, extraSensitive)
       : undefined;
 
-    await this.prisma.auditLog.create({
+    const client = tx ?? this.prisma;
+    await client.auditLog.create({
       data: {
         schoolId: input.schoolId,
         actorUserId: input.actorUserId,
@@ -83,26 +91,44 @@ export class AuditLogService {
     });
   }
 
-  private sanitizeValue(val: unknown): unknown {
+  private sanitizeValue(
+    val: unknown,
+    extraSensitive: Set<string>,
+  ): unknown {
     if (Array.isArray(val)) {
-      return val.map((item) => this.sanitizeValue(item));
+      return val.map((item) => this.sanitizeValue(item, extraSensitive));
     }
     if (val && typeof val === 'object') {
-      return this.sanitizeMetadata(val as Record<string, unknown>);
+      return this.sanitizeMetadata(
+        val as Record<string, unknown>,
+        extraSensitive,
+      );
     }
     return val;
   }
 
   private sanitizeMetadata(
     obj: Record<string, unknown>,
+    extraSensitive: Set<string> = new Set(),
   ): Record<string, unknown> {
+    const isMarkedSensitive =
+      obj.sensitive === true || obj.isSensitive === true;
     const out: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(obj)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
         continue;
       }
       const lower = key.toLowerCase();
-      if (SENSITIVE_META_KEYS.has(lower) || SENSITIVE_KEY_PATTERN.test(key)) {
+      if (
+        SENSITIVE_META_KEYS.has(lower) ||
+        SENSITIVE_KEY_PATTERN.test(key) ||
+        extraSensitive.has(lower) ||
+        (isMarkedSensitive &&
+          (lower === 'value' ||
+            lower === 'values' ||
+            lower === 'defaultvalue' ||
+            lower === 'rawvalue'))
+      ) {
         out[key] = '[REDACTED]';
         continue;
       }
@@ -117,7 +143,7 @@ export class AuditLogService {
         };
         continue;
       }
-      out[key] = this.sanitizeValue(val);
+      out[key] = this.sanitizeValue(val, extraSensitive);
     }
     return out;
   }

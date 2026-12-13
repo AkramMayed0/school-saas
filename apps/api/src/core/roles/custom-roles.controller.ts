@@ -10,12 +10,26 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { SchoolRole } from '@prisma/client';
+import { AuthUserPayload, CurrentUser } from '../decorators/current-user.decorator';
 import { RequirePermission, Roles } from '../decorators/roles.decorator';
+import { AuditActorContext } from '../custom-fields/custom-fields.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RateLimitGuard } from '../guards/rate-limit.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { CustomRolesService } from './custom-roles.service';
 import { CreateCustomRoleDto, UpdateCustomRoleDto } from './dto/custom-roles.dto';
+
+function buildActor(
+  user: AuthUserPayload,
+  req: { ip?: string; headers?: Record<string, string | string[] | undefined> },
+): AuditActorContext {
+  const ua = req.headers?.['user-agent'];
+  return {
+    actorUserId: user.userId,
+    ipAddress: req.ip ?? null,
+    userAgent: typeof ua === 'string' ? ua : null,
+  };
+}
 
 @UseGuards(JwtAuthGuard, RolesGuard, RateLimitGuard)
 @Controller('roles')
@@ -40,27 +54,33 @@ export class CustomRolesController {
   @RequirePermission('roles.manage')
   @Post()
   createRole(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @CurrentUser() user: AuthUserPayload,
     @Body() dto: CreateCustomRoleDto,
   ) {
-    return this.customRolesService.createRole(req.schoolId, dto);
+    return this.customRolesService.createRole(req.schoolId, dto, buildActor(user, req));
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
   @Patch(':id')
   updateRole(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: UpdateCustomRoleDto,
   ) {
-    return this.customRolesService.updateRole(req.schoolId, id, dto);
+    return this.customRolesService.updateRole(req.schoolId, id, dto, buildActor(user, req));
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
   @Delete(':id')
-  deleteRole(@Req() req: { schoolId: string }, @Param('id') id: string) {
-    return this.customRolesService.deleteRole(req.schoolId, id);
+  deleteRole(
+    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.customRolesService.deleteRole(req.schoolId, id, buildActor(user, req));
   }
 }

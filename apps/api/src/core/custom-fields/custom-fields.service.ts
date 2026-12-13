@@ -386,24 +386,72 @@ export class CustomFieldsService {
 
     const create = (resolvedKey: string) => {
       const data = createData(resolvedKey);
-      if (!dto.insertBeforeId) return this.prisma.customFieldDefinition.create({ data });
+      return this.prisma.$transaction(
+        async (tx) => {
+          let row: CustomFieldDefinition;
+          if (!dto.insertBeforeId) {
+            row = await tx.customFieldDefinition.create({ data });
+          } else {
+            const anchor = await tx.customFieldDefinition.findFirst({
+              where: {
+                id: dto.insertBeforeId,
+                schoolId,
+                entityType: dto.entityType,
+                section: data.section,
+                isActive: true,
+              },
+              select: { sortOrder: true },
+            });
+            if (!anchor) {
+              throw new BadRequestException('The target field is no longer in this section');
+            }
 
-      return this.prisma.$transaction(async (tx) => {
-        const anchor = await tx.customFieldDefinition.findFirst({
-          where: {
-            id: dto.insertBeforeId, schoolId, entityType: dto.entityType,
-            section: data.section, isActive: true,
-          },
-          select: { sortOrder: true },
-        });
-        if (!anchor) throw new BadRequestException('The target field is no longer in this section');
+            await tx.customFieldDefinition.updateMany({
+              where: { schoolId, entityType: dto.entityType, sortOrder: { gte: anchor.sortOrder } },
+              data: { sortOrder: { increment: 1 } },
+            });
+            row = await tx.customFieldDefinition.create({
+              data: { ...data, sortOrder: anchor.sortOrder },
+            });
+          }
 
-        await tx.customFieldDefinition.updateMany({
-          where: { schoolId, entityType: dto.entityType, sortOrder: { gte: anchor.sortOrder } },
-          data: { sortOrder: { increment: 1 } },
-        });
-        return tx.customFieldDefinition.create({ data: { ...data, sortOrder: anchor.sortOrder } });
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+          if (actor) {
+            await this.auditLog.log(
+              {
+                schoolId,
+                actorUserId: actor.actorUserId,
+                action: 'CUSTOM_FIELD_CREATED',
+                entityType: 'CustomFieldDefinition',
+                entityId: row.id,
+                metadata: {
+                  targetEntity: row.entityType,
+                  key: row.key,
+                  before: null,
+                  after: {
+                    id: row.id,
+                    key: row.key,
+                    labelAr: row.labelAr,
+                    fieldType: row.fieldType,
+                    visibility: row.visibility,
+                    isRequired: row.isRequired,
+                    showInTable: row.showInTable,
+                    showInExport: row.showInExport,
+                    isActive: row.isActive,
+                  },
+                },
+                ipAddress: actor.ipAddress,
+                userAgent: actor.userAgent,
+              },
+              tx,
+            );
+          }
+
+          return row;
+        },
+        dto.insertBeforeId
+          ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+          : undefined,
+      );
     };
 
     let created: CustomFieldDefinition;
@@ -419,26 +467,6 @@ export class CustomFieldsService {
       } else {
         throw err;
       }
-    }
-
-    if (actor) {
-      await this.auditLog.log({
-        schoolId,
-        actorUserId: actor.actorUserId,
-        action: 'CUSTOM_FIELD_CREATED',
-        entityType: 'CustomFieldDefinition',
-        entityId: created.id,
-        metadata: {
-          targetEntity: created.entityType,
-          key: created.key,
-          fieldType: created.fieldType,
-          visibility: created.visibility,
-          isRequired: created.isRequired,
-          showInExport: created.showInExport,
-        },
-        ipAddress: actor.ipAddress,
-        userAgent: actor.userAgent,
-      });
     }
 
     return created;
@@ -516,66 +544,84 @@ export class CustomFieldsService {
       }
     }
 
-    const updated = await this.prisma.customFieldDefinition.update({
-      where: { id, schoolId },
-      data: {
-        ...(dto.labelAr !== undefined ? { labelAr: dto.labelAr.trim() } : {}),
-        ...(dto.labelEn !== undefined
-          ? { labelEn: dto.labelEn?.trim() || null }
-          : {}),
-        ...(dto.placeholder !== undefined
-          ? { placeholder: dto.placeholder?.trim() || null }
-          : {}),
-        ...(dto.helpText !== undefined
-          ? { helpText: dto.helpText?.trim() || null }
-          : {}),
-        ...(dto.fieldType !== undefined ? { fieldType: dto.fieldType } : {}),
-        ...(optionsUpdate !== undefined ? { optionsJson: optionsUpdate } : {}),
-        ...(rulesUpdate !== undefined ? { validationRules: rulesUpdate } : {}),
-        ...(dto.isRequired !== undefined ? { isRequired: dto.isRequired } : {}),
-        ...(dto.showInTable !== undefined ? { showInTable: dto.showInTable } : {}),
-        ...(dto.showInExport !== undefined
-          ? { showInExport: dto.showInExport }
-          : {}),
-        ...(dto.visibility !== undefined ? { visibility: dto.visibility } : {}),
-        ...(dto.section !== undefined
-          ? { section: dto.section.trim() || 'بيانات إضافية' }
-          : {}),
-        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
-        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
-      },
-    });
-
-    if (actor) {
-      const action =
-        dto.isActive !== undefined && dto.isActive !== existing.isActive
-          ? dto.isActive
-            ? 'CUSTOM_FIELD_RESTORED'
-            : 'CUSTOM_FIELD_ARCHIVED'
-          : dto.visibility !== undefined && dto.visibility !== existing.visibility
-            ? 'CUSTOM_FIELD_VISIBILITY_CHANGED'
-            : 'CUSTOM_FIELD_UPDATED';
-
-      await this.auditLog.log({
-        schoolId,
-        actorUserId: actor.actorUserId,
-        action,
-        entityType: 'CustomFieldDefinition',
-        entityId: updated.id,
-        metadata: {
-          key: updated.key,
-          previousVisibility: existing.visibility,
-          newVisibility: updated.visibility,
-          previousIsActive: existing.isActive,
-          newIsActive: updated.isActive,
-          showInExport: updated.showInExport,
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.customFieldDefinition.update({
+        where: { id, schoolId },
+        data: {
+          ...(dto.labelAr !== undefined ? { labelAr: dto.labelAr.trim() } : {}),
+          ...(dto.labelEn !== undefined
+            ? { labelEn: dto.labelEn?.trim() || null }
+            : {}),
+          ...(dto.placeholder !== undefined
+            ? { placeholder: dto.placeholder?.trim() || null }
+            : {}),
+          ...(dto.helpText !== undefined
+            ? { helpText: dto.helpText?.trim() || null }
+            : {}),
+          ...(dto.fieldType !== undefined ? { fieldType: dto.fieldType } : {}),
+          ...(optionsUpdate !== undefined ? { optionsJson: optionsUpdate } : {}),
+          ...(rulesUpdate !== undefined ? { validationRules: rulesUpdate } : {}),
+          ...(dto.isRequired !== undefined ? { isRequired: dto.isRequired } : {}),
+          ...(dto.showInTable !== undefined ? { showInTable: dto.showInTable } : {}),
+          ...(dto.showInExport !== undefined
+            ? { showInExport: dto.showInExport }
+            : {}),
+          ...(dto.visibility !== undefined ? { visibility: dto.visibility } : {}),
+          ...(dto.section !== undefined
+            ? { section: dto.section.trim() || 'بيانات إضافية' }
+            : {}),
+          ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         },
-        ipAddress: actor.ipAddress,
-        userAgent: actor.userAgent,
       });
-    }
 
-    return updated;
+      if (actor) {
+        const action =
+          dto.isActive !== undefined && dto.isActive !== existing.isActive
+            ? dto.isActive
+              ? 'CUSTOM_FIELD_RESTORED'
+              : 'CUSTOM_FIELD_ARCHIVED'
+            : dto.visibility !== undefined && dto.visibility !== existing.visibility
+              ? 'CUSTOM_FIELD_VISIBILITY_CHANGED'
+              : 'CUSTOM_FIELD_UPDATED';
+
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action,
+            entityType: 'CustomFieldDefinition',
+            entityId: updated.id,
+            metadata: {
+              key: updated.key,
+              before: {
+                labelAr: existing.labelAr,
+                fieldType: existing.fieldType,
+                visibility: existing.visibility,
+                isRequired: existing.isRequired,
+                showInTable: existing.showInTable,
+                showInExport: existing.showInExport,
+                isActive: existing.isActive,
+              },
+              after: {
+                labelAr: updated.labelAr,
+                fieldType: updated.fieldType,
+                visibility: updated.visibility,
+                isRequired: updated.isRequired,
+                showInTable: updated.showInTable,
+                showInExport: updated.showInExport,
+                isActive: updated.isActive,
+              },
+            },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
+
+      return updated;
+    });
   }
 
   async archiveOrDeleteDefinition(
@@ -591,23 +637,35 @@ export class CustomFieldsService {
     }
     this.assertSupportedEntity(existing.entityType);
 
-    const updated = await this.prisma.customFieldDefinition.update({
-      where: { id, schoolId },
-      data: { isActive: false },
-    });
-
-    if (actor) {
-      await this.auditLog.log({
-        schoolId,
-        actorUserId: actor.actorUserId,
-        action: 'CUSTOM_FIELD_ARCHIVED',
-        entityType: 'CustomFieldDefinition',
-        entityId: updated.id,
-        metadata: { key: updated.key, targetEntity: updated.entityType },
-        ipAddress: actor.ipAddress,
-        userAgent: actor.userAgent,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.customFieldDefinition.update({
+        where: { id, schoolId },
+        data: { isActive: false },
       });
-    }
+
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'CUSTOM_FIELD_ARCHIVED',
+            entityType: 'CustomFieldDefinition',
+            entityId: row.id,
+            metadata: {
+              key: row.key,
+              targetEntity: row.entityType,
+              before: { isActive: existing.isActive },
+              after: { isActive: row.isActive },
+            },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
+
+      return row;
+    });
 
     return { archived: true, definition: updated };
   }
@@ -639,26 +697,34 @@ export class CustomFieldsService {
       );
     }
 
-    await this.prisma.$transaction(
-      filtered.map((id, idx) =>
-        this.prisma.customFieldDefinition.update({
+    await this.prisma.$transaction(async (tx) => {
+      for (let idx = 0; idx < filtered.length; idx++) {
+        const id = filtered[idx];
+        await tx.customFieldDefinition.update({
           where: { id, schoolId, entityType: dto.entityType, ...(sections && { isActive: true }) },
           data: { sortOrder: idx, ...(sections && { section: sections[idx].trim() }) },
-        }),
-      ),
-    );
+        });
+      }
 
-    if (actor) {
-      await this.auditLog.log({
-        schoolId,
-        actorUserId: actor.actorUserId,
-        action: 'CUSTOM_FIELDS_REORDERED',
-        entityType: 'CustomFieldDefinition',
-        metadata: { targetEntity: dto.entityType, count: filtered.length },
-        ipAddress: actor.ipAddress,
-        userAgent: actor.userAgent,
-      });
-    }
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'CUSTOM_FIELDS_REORDERED',
+            entityType: 'CustomFieldDefinition',
+            metadata: {
+              targetEntity: dto.entityType,
+              count: filtered.length,
+              after: { orderedIds: filtered },
+            },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
+    });
 
     return { updatedCount: filtered.length };
   }
@@ -685,10 +751,15 @@ export class CustomFieldsService {
       }
     }
 
-    await this.prisma.$transaction(
-      dto.overrides.map((item) => {
+    const previousOverrides = await this.prisma.schoolFieldOverride.findMany({
+      where: { schoolId, entityType: dto.entityType },
+      select: { fieldKey: true, isVisible: true, isRequired: true, labelAr: true },
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const item of dto.overrides) {
         const key = item.fieldKey.trim();
-        return this.prisma.schoolFieldOverride.upsert({
+        await tx.schoolFieldOverride.upsert({
           where: {
             schoolId_entityType_fieldKey: {
               schoolId,
@@ -710,27 +781,31 @@ export class CustomFieldsService {
             labelAr: item.labelAr?.trim() || null,
           },
         });
-      }),
-    );
+      }
 
-    if (actor) {
-      await this.auditLog.log({
-        schoolId,
-        actorUserId: actor.actorUserId,
-        action: 'CORE_FIELD_OVERRIDES_UPDATED',
-        entityType: 'SchoolFieldOverride',
-        metadata: {
-          targetEntity: dto.entityType,
-          fields: dto.overrides.map((o) => ({
-            fieldKey: o.fieldKey.trim(),
-            isVisible: o.isVisible,
-            isRequired: o.isRequired,
-          })),
-        },
-        ipAddress: actor.ipAddress,
-        userAgent: actor.userAgent,
-      });
-    }
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'CORE_FIELD_OVERRIDES_UPDATED',
+            entityType: 'SchoolFieldOverride',
+            metadata: {
+              targetEntity: dto.entityType,
+              before: previousOverrides,
+              after: dto.overrides.map((o) => ({
+                fieldKey: o.fieldKey.trim(),
+                isVisible: o.isVisible,
+                isRequired: o.isRequired,
+              })),
+            },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
+    });
 
     return this.prisma.schoolFieldOverride.findMany({
       where: { schoolId, entityType: dto.entityType },
@@ -792,24 +867,28 @@ export class CustomFieldsService {
           throw err;
         }
       }
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'CUSTOM_FIELD_PRESET_APPLIED',
+            entityType: 'CustomFieldDefinition',
+            metadata: {
+              targetEntity: dto.entityType,
+              presetKey: dto.presetKey,
+              createdCount: inserted.length,
+              before: null,
+              after: inserted.map((r) => ({ id: r.id, key: r.key })),
+            },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
       return inserted;
     });
-
-    if (actor) {
-      await this.auditLog.log({
-        schoolId,
-        actorUserId: actor.actorUserId,
-        action: 'CUSTOM_FIELD_PRESET_APPLIED',
-        entityType: 'CustomFieldDefinition',
-        metadata: {
-          targetEntity: dto.entityType,
-          presetKey: dto.presetKey,
-          createdCount: created.length,
-        },
-        ipAddress: actor.ipAddress,
-        userAgent: actor.userAgent,
-      });
-    }
 
     return {
       presetKey: dto.presetKey,

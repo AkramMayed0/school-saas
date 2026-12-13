@@ -46,10 +46,15 @@ export class HomeworkController {
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @Put('grading-config')
   updateGradingConfig(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @CurrentUser() user: AuthUserPayload,
     @Body() dto: UpdateGradingConfigDto,
   ) {
-    return this.homeworkService.updateGradingConfig(req.schoolId, dto);
+    return this.homeworkService.updateGradingConfig(req.schoolId, dto, {
+      actorUserId: user.userId,
+      ipAddress: req.ip ?? null,
+      userAgent: typeof req.headers?.['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
   }
 
   @Roles(

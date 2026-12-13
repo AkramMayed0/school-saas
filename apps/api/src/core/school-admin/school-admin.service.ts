@@ -18,6 +18,7 @@ import {
 } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
+import type { AuditActorContext } from '../custom-fields/custom-fields.service';
 import { getJwtSecret } from '../config/security-config';
 import {
   CustomFieldFilterInput,
@@ -641,12 +642,30 @@ export class SchoolAdminService {
   async updateEnrollmentConfig(
     schoolId: string,
     dto: UpdateEnrollmentConfigDto,
+    actor?: AuditActorContext,
   ): Promise<SchoolEnrollmentConfig> {
     const current = await this.getEnrollmentConfig(schoolId);
     const next = normalizeEnrollmentConfig({ ...current, ...dto });
-    await this.prisma.school.update({
-      where: { id: schoolId },
-      data: { enrollmentConfig: next as unknown as Prisma.InputJsonValue },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.school.update({
+        where: { id: schoolId },
+        data: { enrollmentConfig: next as unknown as Prisma.InputJsonValue },
+      });
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'ENROLLMENT_CONFIG_UPDATED',
+            entityType: 'School',
+            entityId: schoolId,
+            metadata: { before: current, after: next },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
     });
     return next;
   }
@@ -3084,15 +3103,36 @@ export class SchoolAdminService {
     return { config: normalizeStudentPolicyConfig(school?.studentPolicyConfig) };
   }
 
-  async updateStudentPolicy(schoolId: string, dto: UpdateStudentPolicyDto) {
+  async updateStudentPolicy(
+    schoolId: string,
+    dto: UpdateStudentPolicyDto,
+    actor?: AuditActorContext,
+  ) {
     const existing = await this.getStudentPolicy(schoolId);
     const next = normalizeStudentPolicyConfig({
       ...existing.config,
       ...dto,
     });
-    await this.prisma.school.update({
-      where: { id: schoolId },
-      data: { studentPolicyConfig: next as unknown as Prisma.InputJsonValue },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.school.update({
+        where: { id: schoolId },
+        data: { studentPolicyConfig: next as unknown as Prisma.InputJsonValue },
+      });
+      if (actor) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: actor.actorUserId,
+            action: 'STUDENT_POLICY_UPDATED',
+            entityType: 'School',
+            entityId: schoolId,
+            metadata: { before: existing.config, after: next },
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent,
+          },
+          tx,
+        );
+      }
     });
     return { config: next };
   }
