@@ -52,11 +52,7 @@ jobs:
           pnpm --filter @school-saas/api exec prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
 
       - name: Typecheck all apps
-        run: |
-          pnpm --filter @school-saas/shared build
-          pnpm --filter @school-saas/api exec tsc --noEmit
-          pnpm --filter @school-saas/admin-web exec tsc --noEmit
-          pnpm --filter @school-saas/app exec tsc --noEmit
+        run: pnpm typecheck
 
       - name: Run API unit & security e2e tests
         env:
