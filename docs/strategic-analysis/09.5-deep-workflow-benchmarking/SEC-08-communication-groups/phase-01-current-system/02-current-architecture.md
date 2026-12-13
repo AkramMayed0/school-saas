@@ -72,8 +72,8 @@ flowchart TB
 | **Comm Service** | [communication.service.ts](../../../../../apps/api/src/modules/communication/communication.service.ts) | منطق الدردشة 1-on-1، حماية القصر، ساعات العمل، الإشعارات، `@OnEvent('student.absent')` | 483 |
 | **Comm Gateway** | [communication.gateway.ts](../../../../../apps/api/src/modules/communication/communication.gateway.ts) | خادم `Socket.IO` (`/ws/communication`) والمصادقة وإعادة التحقق عند البث | 513 |
 | **Comm DTO** | [communication.dto.ts](../../../../../apps/api/src/modules/communication/dto/communication.dto.ts) | DTOs لبدء محادثة، إرسال رسالة، إعدادات المعلم، تسجيل توكن الجهاز | 53 |
-| **Admin Web** | [GroupsPanel.tsx](../../../../../apps/admin-web/src/components/panels/GroupsPanel.tsx) | واجهة إدارة المجموعات، المنشورات، التعليقات، والأعضاء في الويب | — |
-| **Admin Web** | [CommunicationPanel.tsx](../../../../../apps/admin-web/src/components/panels/CommunicationPanel.tsx) | واجهة المحادثات الفردية وجهات الاتصال في لوحة الإدارة | — |
+| **Admin Web** | [GroupsPanel.tsx](../../../../../apps/admin-web/src/components/features/groups/GroupsPanel.tsx) | واجهة إدارة المجموعات، المنشورات، التعليقات، والأعضاء في الويب | — |
+| **Admin Web** | [CommunicationPanel.tsx](../../../../../apps/admin-web/src/components/features/modules/CommunicationPanel.tsx) | واجهة المحادثات الفردية وجهات الاتصال في لوحة الإدارة | — |
 | **Admin Web WS** | [socket.ts (admin-web)](../../../../../apps/admin-web/src/lib/socket.ts) | عميل `Socket.IO` للوحة الإدارة | — |
 | **Mobile App** | [App.tsx](../../../../../apps/app/App.tsx) | حاوية الجوال، التخزين المؤقت للتوكن بالذاكرة، والاستطلاع كل `8000ms` | — |
 | **Mobile App** | [GroupsScreen.tsx](../../../../../apps/app/src/screens/GroupsScreen.tsx) | شاشة المجموعات والمنشورات والتعليقات في الجوال | — |

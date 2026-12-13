@@ -22,7 +22,7 @@ flowchart LR
 1. **اسم الفجوة:** ضعف الترابط العلائقي في نماذج الدرجات والواجبات داخل قاعدة البيانات.
 2. **القطاع والوظيفة:** `SEC-06` / `FN-06.01`, `FN-06.02`.
 3. **شرح الوظيفة:** ربط كل درجة وكل واجب برمز المادة الفعلي (`subjectId`) والسنة الدراسية (`academicYearId`) بدلاً من كتابة اسم المادة كنص.
-4. **الوضع الحالي (أدلة الكود):** في [schema.prisma#L640-L688](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/prisma/schema.prisma#L640-L688):
+4. **الوضع الحالي (أدلة الكود):** في [schema.prisma#L640-L688](../../../../apps/api/prisma/schema.prisma#L640-L688):
    - `ExamGrade` يحتوي على `subjectName: String` و`term: String` دون أي `subjectId` أو `academicYearId`.
    - `Homework` يحتوي على `classroomId` دون `subjectId`.
 5. **الوضع في الأنظمة المرجعية:** جميع الأنظمة (`PowerSchool`, `OpenEMIS`, `نور`, `Fedena`) تربط الدرجات والواجبات بمفتاح أجنبي للمادة والفصل والفترة الدراسية.

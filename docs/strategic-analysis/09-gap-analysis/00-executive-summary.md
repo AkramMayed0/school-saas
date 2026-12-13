@@ -32,22 +32,22 @@
 
 ## 3. خريطة ملفات المرحلة الثالثة
 
-1. [00-executive-summary.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/00-executive-summary.md) — هذا الملخص التنفيذي.
-2. [01-unified-gap-register.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/01-unified-gap-register.md) — سجل الفجوات الموحد (`GAP-001` إلى `GAP-034`).
-3. [02-priority-and-risk-matrix.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/02-priority-and-risk-matrix.md) — مصفوفة الأولويات والمخاطر.
-4. [03-cross-sector-dependencies.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/03-cross-sector-dependencies.md) — مصفوفة العلاقات والاعتماد بين القطاعات.
-5. [04-updated-unknowns-register.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/04-updated-unknowns-register.md) — سجل المعلومات المجهولة المحدث (`UNK-01` إلى `UNK-28`).
-6. [05-preliminary-interview-bank.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/05-preliminary-interview-bank.md) — بنك أسئلة المقابلات الأولي (`Q-001` إلى `Q-032`).
-7. [06-documents-to-collect.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/06-documents-to-collect.md) — قائمة الوثائق والنماذج والكشوفات المطلوب جمعها.
+1. [00-executive-summary.md](./00-executive-summary.md) — هذا الملخص التنفيذي.
+2. [01-unified-gap-register.md](./01-unified-gap-register.md) — سجل الفجوات الموحد (`GAP-001` إلى `GAP-034`).
+3. [02-priority-and-risk-matrix.md](./02-priority-and-risk-matrix.md) — مصفوفة الأولويات والمخاطر.
+4. [03-cross-sector-dependencies.md](./03-cross-sector-dependencies.md) — مصفوفة العلاقات والاعتماد بين القطاعات.
+5. [04-updated-unknowns-register.md](./04-updated-unknowns-register.md) — سجل المعلومات المجهولة المحدث (`UNK-01` إلى `UNK-28`).
+6. [05-preliminary-interview-bank.md](./05-preliminary-interview-bank.md) — بنك أسئلة المقابلات الأولي (`Q-001` إلى `Q-032`).
+7. [06-documents-to-collect.md](./06-documents-to-collect.md) — قائمة الوثائق والنماذج والكشوفات المطلوب جمعها.
 8. **التقارير التفصيلية للقطاعات الأحد عشر (`sectors/`):**
-   - [SEC-01: المنصة وتعدد المدارس](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-01-platform.md)
-   - [SEC-02: الهوية والصلاحيات والتدقيق](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-02-identity-rbac.md)
-   - [SEC-03: الوزارة والرقابة المركزية](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-03-ministry.md)
-   - [SEC-04: الهيكلة الأكاديمية والجدولة](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-04-academic.md)
-   - [SEC-05: شؤون الطلاب وأولياء الأمور](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-05-students.md)
-   - [SEC-06: التعليم والواجبات والدرجات](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-06-academics-grading.md)
-   - [SEC-07: الانضباط والحضور والسلوك](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-07-attendance.md)
-   - [SEC-08: التواصل والمجموعات والإشعارات](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-08-communication.md)
-   - [SEC-09: المالية والرسوم والتعهدات](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-09-finance.md)
-   - [SEC-10: النقل المدرسي](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-10-transport.md)
-   - [SEC-11: التخصيص والسياسات الديناميكية](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-11-customization.md)
+   - [SEC-01: المنصة وتعدد المدارس](./sectors/sec-01-platform.md)
+   - [SEC-02: الهوية والصلاحيات والتدقيق](./sectors/sec-02-identity-rbac.md)
+   - [SEC-03: الوزارة والرقابة المركزية](./sectors/sec-03-ministry.md)
+   - [SEC-04: الهيكلة الأكاديمية والجدولة](./sectors/sec-04-academic.md)
+   - [SEC-05: شؤون الطلاب وأولياء الأمور](./sectors/sec-05-students.md)
+   - [SEC-06: التعليم والواجبات والدرجات](./sectors/sec-06-academics-grading.md)
+   - [SEC-07: الانضباط والحضور والسلوك](./sectors/sec-07-attendance.md)
+   - [SEC-08: التواصل والمجموعات والإشعارات](./sectors/sec-08-communication.md)
+   - [SEC-09: المالية والرسوم والتعهدات](./sectors/sec-09-finance.md)
+   - [SEC-10: النقل المدرسي](./sectors/sec-10-transport.md)
+   - [SEC-11: التخصيص والسياسات الديناميكية](./sectors/sec-11-customization.md)

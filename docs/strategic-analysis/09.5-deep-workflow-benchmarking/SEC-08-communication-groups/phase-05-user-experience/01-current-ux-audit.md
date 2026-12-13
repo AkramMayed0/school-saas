@@ -1,6 +1,6 @@
 # 01 — تدقيق تجربة المستخدم الحالية (`Current UX Audit`)
 
-> **الأدلة الفعلية المفحوصة:** [App.tsx](../../../../../apps/app/App.tsx)، [GroupsScreen.tsx](../../../../../apps/app/src/screens/GroupsScreen.tsx)، [ChatScreen.tsx](../../../../../apps/app/src/screens/ChatScreen.tsx)، [NotificationsScreen.tsx](../../../../../apps/app/src/screens/NotificationsScreen.tsx)، [GroupsPanel.tsx](../../../../../apps/admin-web/src/components/panels/GroupsPanel.tsx)، و[CommunicationPanel.tsx](../../../../../apps/admin-web/src/components/panels/CommunicationPanel.tsx).
+> **الأدلة الفعلية المفحوصة:** [App.tsx](../../../../../apps/app/App.tsx)، [GroupsScreen.tsx](../../../../../apps/app/src/screens/GroupsScreen.tsx)، [ChatScreen.tsx](../../../../../apps/app/src/screens/ChatScreen.tsx)، [NotificationsScreen.tsx](../../../../../apps/app/src/screens/NotificationsScreen.tsx)، [GroupsPanel.tsx](../../../../../apps/admin-web/src/components/features/groups/GroupsPanel.tsx)، و[CommunicationPanel.tsx](../../../../../apps/admin-web/src/components/features/modules/CommunicationPanel.tsx).
 
 ## 1. تدقيق الشاشات والمسارات التسعة الحالية
 

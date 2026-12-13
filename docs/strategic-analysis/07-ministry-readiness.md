@@ -8,8 +8,8 @@
 
 **[حقيقة مثبتة]** يحتوي النظام على نواة أولية لبوابة الوزارة (`SEC-03`) تتكون من:
 1. **نموذج الحساب والصلاحيات (`User` & `MinistryPermissions`):**
-   - حقل `isMinistryAdmin` وحقل `ministryTitle` وحقل `ministryPermissions` في جدول `User` ([schema.prisma](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/prisma/schema.prisma#L120-L122)).
-   - 6 صلاحيات قراءة/تصدير في [ministry.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/packages/shared/src/ministry.ts):
+   - حقل `isMinistryAdmin` وحقل `ministryTitle` وحقل `ministryPermissions` في جدول `User` ([schema.prisma](../../apps/api/prisma/schema.prisma#L120-L122)).
+   - 6 صلاحيات قراءة/تصدير في [ministry.ts](../../packages/shared/src/ministry.ts):
      - `canViewSchoolsStats`
      - `canSearchAllStudents`
      - `canViewAcademicRecords`
@@ -22,7 +22,7 @@
    - `GET /api/ministry/students`: بحث موحد عن الطلاب عبر جميع المدارس مع فلاتر (`studyMode`, `genderTrack`, `status`, `hasScholarship`).
    - `GET /api/ministry/students/:studentId`: ملف الطالب الموحد (درجات، حضور، مالية) حسب الصلاحيات.
 3. **بوابة ويب مخصصة (`/ministry`):**
-   - شاشة عرض للوزارة في [ministry/page.tsx](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/admin-web/src/app/ministry/page.tsx) تدعم تصفح المدارس والبحث عن الطلاب وتصدير CSV من المتصفح.
+   - شاشة عرض للوزارة في [ministry/page.tsx](../../apps/admin-web/src/app/ministry/page.tsx) تدعم تصفح المدارس والبحث عن الطلاب وتصدير CSV من المتصفح.
 
 ---
 

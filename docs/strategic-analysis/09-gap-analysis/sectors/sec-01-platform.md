@@ -16,7 +16,7 @@ flowchart LR
     B -->|"كود أو اسم مستخدم مكرر"| F["رفض الطلب (409/400)\nوإبقاء قاعدة البيانات سليمة"]
 ```
 
-- **كيف تبدأ العملية ومن ينفذها:** تبدأ من بوابة `/super-admin` على يد مدير المنصة (`SuperAdmin`) في `TenantsController` ([tenants.controller.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/tenants/tenants.controller.ts)).
+- **كيف تبدأ العملية ومن ينفذها:** تبدأ من بوابة `/super-admin` على يد مدير المنصة (`SuperAdmin`) في `TenantsController` ([tenants.controller.ts](../../../../apps/api/src/core/tenants/tenants.controller.ts)).
 - **البيانات المطلوبة:** اسم المدرسة، الرابط المختصر (`slug`)، الكود (`code`)، بيانات المدير الأول، والوحدات المفعلة (`GROUPS`, `COMMUNICATION`, `ATTENDANCE`, `HOMEWORK`, `TRANSPORT`, `FINANCE`).
 - **المراجعة والاعتماد:** فورية بدون سير عمل موافقات (`[فرضية غير مؤكدة]` قد تحتاج اعتماداً رسمياً عند ربطها بالوزارة).
 - **عند الرفض أو الخطأ:** يمنع النظام التكرار عبر قيود `@unique` في `schema.prisma` ويعيد رسالة خطأ واضحة.
@@ -30,7 +30,7 @@ flowchart LR
 1. **اسم الفجوة:** عدم جاهزية محدد الطلبات (`Rate Limiting`) للتوسع الأفقي عبر خوادم متعددة.
 2. **القطاع والوظيفة:** `SEC-01` / البنية الأمنية المشتركة.
 3. **شرح الوظيفة:** تحديد عدد الطلبات المسموح بها لكل مستخدم/IP في الدقيقة لحماية الخادم من هجمات التخمين أو الضغط الزائد.
-4. **الوضع الحالي (أدلة الكود):** `RateLimitGuard` ([rate-limit.guard.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/guards/rate-limit.guard.ts)) يستخدم `Map` في الذاكرة المحلية بحد `MAX_BUCKETS = 10_000`.
+4. **الوضع الحالي (أدلة الكود):** `RateLimitGuard` ([rate-limit.guard.ts](../../../../apps/api/src/core/guards/rate-limit.guard.ts)) يستخدم `Map` في الذاكرة المحلية بحد `MAX_BUCKETS = 10_000`.
 5. **الوضع في الأنظمة المرجعية:** المنصات السحابية الوطنية (`Classera`, `PowerSchool`) تعتمد مخازن موزعة مثل `Redis` أو بوابات `API Gateway`.
 6. **الفرق:** الذاكرة المحلية لا تتشارك بين النسخ المتعددة للخادم (`Horizontal Scaling`)، وتضيع عند إعادة التشغيل.
 7. **الأسباب والآثار:** بنيت للمرحلة الأولية لخادم واحد؛ عند التوسع الوزاري لعدة خوادم يمكن للمهاجم مضاعفة محاولاته بعدد الخوادم.
@@ -72,7 +72,7 @@ flowchart LR
 1. **اسم الفجوة:** تفعيل الوحدات للمدارس يتم يدوياً دون تتبع عقود أو فواتير اشتراك المنصة.
 2. **القطاع والوظيفة:** `SEC-01` / `FN-01.02`.
 3. **شرح الوظيفة:** إدارة اشتراكات المدارس المالية في المنصة (باقات، تجديد تلقائي، إيقاف عند انتهاء الاشتراك).
-4. **الوضع الحالي:** `ModuleDefinition` يحتوي على `monthlyPrice` و`SchoolModule` يحتوي على `expiresAt` ([schema.prisma#L84-L107](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/prisma/schema.prisma#L84-L107))، لكن التفعيل يدوي فقط في `/super-admin` دون فواتير للمدارس.
+4. **الوضع الحالي:** `ModuleDefinition` يحتوي على `monthlyPrice` و`SchoolModule` يحتوي على `expiresAt` ([schema.prisma#L84-L107](../../../../apps/api/prisma/schema.prisma#L84-L107))، لكن التفعيل يدوي فقط في `/super-admin` دون فواتير للمدارس.
 5. **الوضع في الأنظمة المرجعية:** تختلف حسب نموذج البيع (عقود حكومية مركزية في `OpenEMIS`/`نور` مقابل اشتراكات تجارية في `Fedena Pro`).
 6. **الفرق:** وجود حقل السعر وتاريخ الانتهاء بدون دورة فوترة أو تنبيه انتهاء.
 7. **الأسباب والآثار:** نموذج العمل التجاري (هل هو بيع للمدارس أم ترخيص للوزارة؟) لم يُحسم بعد.

@@ -8,7 +8,7 @@
 
 **[حقيقة مثبتة]** يجمع النظام بين نموذجين للصلاحيات:
 1. **الأدوار الثابتة (`SchoolRole`):** 6 أدوار (`SCHOOL_ADMIN`, `VICE_PRINCIPAL`, `SUPERVISOR`, `TEACHER`, `PARENT`, `STUDENT`).
-2. **الأدوار المخصصة الشجرية (`CustomRole`):** 7 قوالب افتراضية و36 صلاحية دقيقة في `PERMISSION_TREE` ([permissions.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/packages/shared/src/permissions.ts)).
+2. **الأدوار المخصصة الشجرية (`CustomRole`):** 7 قوالب افتراضية و36 صلاحية دقيقة في `PERMISSION_TREE` ([permissions.ts](../../packages/shared/src/permissions.ts)).
 
 ```mermaid
 flowchart TB
@@ -21,7 +21,7 @@ flowchart TB
 ```
 
 ### ملاحظات إدارية حرجة في تطبيق الصلاحيات
-- **[حقيقة مثبتة] (`FND-06`):** في `RolesGuard` ([roles.guard.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/guards/roles.guard.ts#L125-L134))، إذا وُضع `@Roles(...)` فقط دون `@RequirePermission(...)` على المسار البرمجي، فإن المستخدم الذي يملك دوراً مخصصاً (مثل المحاسب `ACCOUNTANT` أو شؤون الطلاب `STUDENT_AFFAIRS`) دون دور ثابت مطابق **يُمنع من الوصول**. وهذا ينطبق حالياً على مسارات حساسة مثل:
+- **[حقيقة مثبتة] (`FND-06`):** في `RolesGuard` ([roles.guard.ts](../../apps/api/src/core/guards/roles.guard.ts#L125-L134))، إذا وُضع `@Roles(...)` فقط دون `@RequirePermission(...)` على المسار البرمجي، فإن المستخدم الذي يملك دوراً مخصصاً (مثل المحاسب `ACCOUNTANT` أو شؤون الطلاب `STUDENT_AFFAIRS`) دون دور ثابت مطابق **يُمنع من الوصول**. وهذا ينطبق حالياً على مسارات حساسة مثل:
   - إنشاء خطط الأقساط وتعهدات الخروج في `FinanceController` (`POST /finance/invoices/installments`, `POST /finance/pledges`).
   - إدارة السنوات الدراسية والفصول والجدول وإعادة تعيين كلمة مرور الطالب في `SchoolAdminController`.
   - سجل التدقيق `GET /api/audit-logs`.
@@ -44,7 +44,7 @@ flowchart TB
 **[حقيقة مثبتة]** لدى المدرسة ثلاث حزم إعدادات مخزنة كـ `Json` في جدول `School`:
 1. **سياسة القبول (`enrollmentConfig`):** تديرها شاشة `EnrollmentPolicyPanel` بشكل كامل (الحالة الافتراضية، رسوم الحجز، الدفعة الأولى).
 2. **سياسة الدرجات (`gradingConfig`):** تديرها شاشة `GradesCertificatesPanel` (الفترات، الأوزان، سلم التقديرات).
-3. **سياسة الطلاب والمنح (`studentPolicyConfig`):** شاشة `StudentPolicySettingsPanel.tsx` جاهزة ومستوردة في `dashboard/page.tsx` ([السطر 114](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/admin-web/src/app/dashboard/page.tsx#L114))، **لكنها غير معروضة للمستخدم إطلاقاً (`FND-08`)**، مما يجعل تعديل إعدادات الانتساب والمسارات والمنح غير متاح من الواجهة.
+3. **سياسة الطلاب والمنح (`studentPolicyConfig`):** شاشة `StudentPolicySettingsPanel.tsx` جاهزة ومستوردة في `dashboard/page.tsx` ([السطر 114](../../apps/admin-web/src/app/dashboard/page.tsx#L114))، **لكنها غير معروضة للمستخدم إطلاقاً (`FND-08`)**، مما يجعل تعديل إعدادات الانتساب والمسارات والمنح غير متاح من الواجهة.
 
 ---
 

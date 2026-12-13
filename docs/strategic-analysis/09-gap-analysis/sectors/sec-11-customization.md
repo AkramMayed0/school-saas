@@ -21,7 +21,7 @@ flowchart LR
 1. **اسم الفجوة:** تعطيل الحقول المخصصة لبقية الكيانات الخمسة الموجودة في المخطط (`STAFF`, `PARENT`, `CLASSROOM`, `BUS`, `INVOICE`).
 2. **القطاع والوظيفة:** `SEC-11` / `FN-11.01`.
 3. **شرح الوظيفة:** تمكين المدرسة أو الوزارة من إضافة حقول مخصصة للمعلم أو الحافلة أو الفاتورة دون تعديل قاعدة البيانات.
-4. **الوضع الحالي:** `CustomFieldEntity` في `schema.prisma` يضم 6 كيانات، لكن `CustomFieldsService.assertSupportedEntity` ([custom-fields.service.ts#L248](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/custom-fields/custom-fields.service.ts#L248)) ترفض أي كيان غير `STUDENT`. في حين يقبل `TransportService` حقل `Bus.customFields` مباشرة بدون تحقق!
+4. **الوضع الحالي:** `CustomFieldEntity` في `schema.prisma` يضم 6 كيانات، لكن `CustomFieldsService.assertSupportedEntity` ([custom-fields.service.ts#L248](../../../../apps/api/src/core/custom-fields/custom-fields.service.ts#L248)) ترفض أي كيان غير `STUDENT`. في حين يقبل `TransportService` حقل `Bus.customFields` مباشرة بدون تحقق!
 5. **الوضع في الأنظمة المرجعية:** `OpenEMIS` و`Odoo/OpenEduCat` و`PowerSchool` تدعم الحقول المخصصة على مستوى الطالب والمعلم والمؤسسة.
 6. **الفرق:** المحرك القوي محصور في الطالب فقط، بينما `Bus.customFields` يعمل بلا قواعد تحقق.
 7. **الأسباب والآثار:** مرحلية التطوير؛ تم إكمال الطالب أولاً.
@@ -42,7 +42,7 @@ flowchart LR
 1. **اسم الفجوة:** شاشة سياسات الطلاب (المسارات، الانتساب، المنح، الأقساط، تعهدات الخروج) جاهزة ومستوردة لكنها غير معروضة للمستخدم.
 2. **القطاع والوظيفة:** `SEC-11` / `FN-11.03`.
 3. **شرح الوظيفة:** تمكين المدير من تفعيل/تعطيل المسارات (بنين/بنات)، نظام الانتساب، والمنح الدراسية لمدرسته.
-4. **الوضع الحالي:** `StudentPolicySettingsPanel` مستوردة في [dashboard/page.tsx#L114](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/admin-web/src/app/dashboard/page.tsx#L114) لكنها غير مستخدمة في JSX.
+4. **الوضع الحالي:** `StudentPolicySettingsPanel` مستوردة في [dashboard/page.tsx#L114](../../../../apps/admin-web/src/app/dashboard/page.tsx#L114) لكنها غير مستخدمة في JSX.
 5. **الوضع في الأنظمة المرجعية:** إعدادات السياسات متاحة دائماً في لوحة الإدارة.
 6. **الفرق:** كود مكتوب بالكامل في الخادم والواجهة لكنه معزول عن المستخدم.
 7. **الأسباب والآثار:** سهو أثناء دمج تبويب الإعدادات في `dashboard/page.tsx`.

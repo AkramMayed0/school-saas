@@ -42,7 +42,7 @@ flowchart LR
 1. **اسم الفجوة:** ميزة ساعات عمل المعلم موجودة في الخادم ومخفية عن المعلم في الواجهات.
 2. **القطاع والوظيفة:** `SEC-08` / `FN-08.02`.
 3. **شرح الوظيفة:** تمكين المعلم من تحديد أيام وساعات تواصله، ونص الرد التلقائي خارج الدوام لحماية خصوصيته.
-4. **الوضع الحالي:** `GET/PUT /communication/teacher-settings` موجودة في [communication.controller.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/modules/communication/communication.controller.ts)، ولا توجد شاشة لها في `admin-web` أو `apps/app`.
+4. **الوضع الحالي:** `GET/PUT /communication/teacher-settings` موجودة في [communication.controller.ts](../../../../apps/api/src/modules/communication/communication.controller.ts)، ولا توجد شاشة لها في `admin-web` أو `apps/app`.
 5. **الوضع في الأنظمة المرجعية:** ميزة تنافسية قوية لدينا تحتاج فقط لإكمال واجهتها.
 6. **الفرق:** المعلم لا يستطيع تعديل ساعاته الافتراضية (`07:30–14:30`).
 7. **الأسباب والآثار:** عدم بناء شاشة الإعدادات في الواجهة.

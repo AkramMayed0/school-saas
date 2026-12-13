@@ -1,7 +1,7 @@
 # التقرير الرئيسي الموحد: ربط تحليل النظام الحالي بالتحليل المرجعي العالمي (Phase 2 Master Report)
 
 > **تاريخ الإعداد والتحقق من المصادر:** 2026-12-12  
-> **نطاق التقرير:** يربط هذا التقرير الموحد مخرجات المرحلة الأولى ([02-current-system-analysis.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/02-current-system-analysis.md) – [07-ministry-readiness.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/07-ministry-readiness.md)) بنتائج دراسة الأنظمة والمعايير المرجعية التسعة، ليكون مرجعاً عملياً لمحلل الأعمال وصاحب المنتج قبل بدء المقابلات.  
+> **نطاق التقرير:** يربط هذا التقرير الموحد مخرجات المرحلة الأولى ([02-current-system-analysis.md](./02-current-system-analysis.md) – [07-ministry-readiness.md](./07-ministry-readiness.md)) بنتائج دراسة الأنظمة والمعايير المرجعية التسعة، ليكون مرجعاً عملياً لمحلل الأعمال وصاحب المنتج قبل بدء المقابلات.  
 > **قاعدة المنتج الحاكمة:** أي وظيفة موجودة لدى الأنظمة المنافسة **ليست متطلباً معتمداً** لنظامنا؛ بل تُصنَّف إما كفرصة محتملة أو معلومة مجهولة (`UNK`) يجب حسمها في مقابلات المدارس ومكاتب التربية والوزارة.
 
 ---
@@ -10,15 +10,15 @@
 
 | # | النظام / المعيار | النطاق الأساسي | التقرير التفصيلي | المصادر المباشرة المعتمدة |
 | :-: | :--- | :--- | :--- | :--- |
-| 1 | **PowerSchool SIS** | مدارس + مناطق + وزارات | [01-powerschool.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/01-powerschool.md) | [ps.powerschool-docs.com](https://ps.powerschool-docs.com/pssis-admin/latest/powerschool-sis-23-5-0-0) \| [SIF/API Docs](https://ps.powerschool-docs.com/pssis-admin/latest/configure-global-api-and-sif-settings) |
-| 2 | **Fedena** | مدارس / معاهد | [02-fedena.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/02-fedena.md) | [fedena.com](https://fedena.com/) \| [101-reasons](https://fedena.com/101-reasons) |
-| 3 | **Skyward Qmlativ** | مناطق تعليمية + تقارير حكومية | [03-skyward.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/03-skyward.md) | [skyward.com/products/state-reporting](https://www.skyward.com/products/state-reporting) \| [qmlativreporting](https://www.skyward.com/qmlativreporting) |
-| 4 | **Veracross** | مدارس خاصة ودولية | [04-veracross.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/04-veracross.md) | [veracross.com](https://www.veracross.com/resources/veracross-in-action-technology/) \| [Module List](https://community.veracross.com/s/article/Veracross-Module-List) |
-| 5 | **OpenEduCat** | مدارس / جامعات + محاسبة وHR | [05-openeducat.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/05-openeducat.md) | [openeducat.org](https://openeducat.org/) \| [Odoo Apps](https://apps.odoo.com/apps/modules/16.0/openeducat_erp) |
-| 6 | **OpenEMIS** | وزارات التربية والتعليم | [06-openemis.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/06-openemis.md) | [OpenEMIS Datasheet](https://www.openemis.org/wp-content/uploads/2018/04/OpenEMIS_Core_Datasheet_en.pdf) \| [GitHub](https://github.com/OpenEMIS/core/blob/master/index.php) |
-| 7 | **نظام نور السعودي** | وزارة + إدارات تعليم + مدارس | [07-noor-saudi.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/07-noor-saudi.md) | [noor.moe.gov.sa](https://noor.moe.gov.sa/Noor/EduWaveLanding/About.aspx) \| [أدلة نور](https://noor.moe.gov.sa/userguides/) |
-| 8 | **Classera** | LMS + ERP + مشاريع وزارية | [08-classera.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/08-classera.md) | [classera.com/en/solutions/ministries](https://classera.com/en/solutions/ministries/) \| [Classera LMS](https://classera.com/en/products/classera-lms/) |
-| 9 | **UNESCO EMIS** | معايير وإطار دولي | [09-unesco-emis.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/09-unesco-emis.md) | [UIS EMIS Guide](https://uis.unesco.org/sites/default/files/medias/fichiers/2025/08/EMIS-Guide-Presentation-Sept2020.pdf) \| [UNESDOC](https://unesdoc.unesco.org/ark:/48223/pf0000374582) \| [EMIS-PATT](https://www.unesco.org/en/education-management/emis-patt) |
+| 1 | **PowerSchool SIS** | مدارس + مناطق + وزارات | [01-powerschool.md](./08-benchmarking/01-powerschool.md) | [ps.powerschool-docs.com](https://ps.powerschool-docs.com/pssis-admin/latest/powerschool-sis-23-5-0-0) \| [SIF/API Docs](https://ps.powerschool-docs.com/pssis-admin/latest/configure-global-api-and-sif-settings) |
+| 2 | **Fedena** | مدارس / معاهد | [02-fedena.md](./08-benchmarking/02-fedena.md) | [fedena.com](https://fedena.com/) \| [101-reasons](https://fedena.com/101-reasons) |
+| 3 | **Skyward Qmlativ** | مناطق تعليمية + تقارير حكومية | [03-skyward.md](./08-benchmarking/03-skyward.md) | [skyward.com/products/state-reporting](https://www.skyward.com/products/state-reporting) \| [qmlativreporting](https://www.skyward.com/qmlativreporting) |
+| 4 | **Veracross** | مدارس خاصة ودولية | [04-veracross.md](./08-benchmarking/04-veracross.md) | [veracross.com](https://www.veracross.com/resources/veracross-in-action-technology/) \| [Module List](https://community.veracross.com/s/article/Veracross-Module-List) |
+| 5 | **OpenEduCat** | مدارس / جامعات + محاسبة وHR | [05-openeducat.md](./08-benchmarking/05-openeducat.md) | [openeducat.org](https://openeducat.org/) \| [Odoo Apps](https://apps.odoo.com/apps/modules/16.0/openeducat_erp) |
+| 6 | **OpenEMIS** | وزارات التربية والتعليم | [06-openemis.md](./08-benchmarking/06-openemis.md) | [OpenEMIS Datasheet](https://www.openemis.org/wp-content/uploads/2018/04/OpenEMIS_Core_Datasheet_en.pdf) \| [GitHub](https://github.com/OpenEMIS/core/blob/master/index.php) |
+| 7 | **نظام نور السعودي** | وزارة + إدارات تعليم + مدارس | [07-noor-saudi.md](./08-benchmarking/07-noor-saudi.md) | [noor.moe.gov.sa](https://noor.moe.gov.sa/Noor/EduWaveLanding/About.aspx) \| [أدلة نور](https://noor.moe.gov.sa/userguides/) |
+| 8 | **Classera** | LMS + ERP + مشاريع وزارية | [08-classera.md](./08-benchmarking/08-classera.md) | [classera.com/en/solutions/ministries](https://classera.com/en/solutions/ministries/) \| [Classera LMS](https://classera.com/en/products/classera-lms/) |
+| 9 | **UNESCO EMIS** | معايير وإطار دولي | [09-unesco-emis.md](./08-benchmarking/09-unesco-emis.md) | [UIS EMIS Guide](https://uis.unesco.org/sites/default/files/medias/fichiers/2025/08/EMIS-Guide-Presentation-Sept2020.pdf) \| [UNESDOC](https://unesdoc.unesco.org/ark:/48223/pf0000374582) \| [EMIS-PATT](https://www.unesco.org/en/education-management/emis-patt) |
 
 ---
 
@@ -181,7 +181,7 @@ flowchart LR
 
 ## 8. مراجعة التناقضات والملاحظات بين تقارير المرحلة الأولى والثانية
 
-1. **تصنيف حالة `FN-08.01` (المجموعات) و`FN-09.01` (المالية):** في جدول المرحلة الأولى ([03-system-sector-map.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/03-system-sector-map.md)) وُصفتا بـ"مكتملة"، والأدق وفق معيار التقرير الموحد تصنيفهما **"موجودتان جزئياً"** (لغياب إيصال القراءة في واجهة المجموعات على الويب، وحجب المحاسب المخصص عن الأقساط والتعهدات بسبب `FND-06`).
+1. **تصنيف حالة `FN-08.01` (المجموعات) و`FN-09.01` (المالية):** في جدول المرحلة الأولى ([03-system-sector-map.md](./03-system-sector-map.md)) وُصفتا بـ"مكتملة"، والأدق وفق معيار التقرير الموحد تصنيفهما **"موجودتان جزئياً"** (لغياب إيصال القراءة في واجهة المجموعات على الويب، وحجب المحاسب المخصص عن الأقساط والتعهدات بسبب `FND-06`).
 2. **ارتباط `Homework` في `schema.prisma`:** أوضحنا في المرحلة الأولى غياب المفاتيح الأجنبية في `ExamGrade` (`FND-13`)، وأضفنا في المراجعة أن نموذج `Homework` نفسه مرتبط بـ `Classroom` فقط دون `Subject`، وهو ما يؤثر على تجميع الواجبات حسب المادة.
 3. **توحيد مصطلحات الحالات:** اعتمدت المرحلة الأولى 4 حالات (`مكتملة`، `مكتملة جزئياً`، `نواة أولية`، `غير مربوطة`)، ووسّع هذا التقرير الموحد التصنيف إلى 5 حالات دقيقة (`موجودة`، `موجودة جزئياً`، `غير موجودة`، `غير مؤكدة`، `غير منطبقة على نطاق المشروع`) لتشمل الوظائف المرجعية الخارجية دون الخلط بينها وبين ما هو موجود في كودنا.
 4. **روابط المصادر:** تم استبدال جميع روابط `vertexaisearch.cloud.google.com` في ملفات `08-benchmarking/` التسعة بروابط مباشرة للوثائق والمواقع الرسمية.

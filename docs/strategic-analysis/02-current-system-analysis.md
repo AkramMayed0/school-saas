@@ -6,7 +6,7 @@
 
 ## 1. النظرة العامة والبنية المعمارية (Architecture Overview)
 
-**[حقيقة مثبتة]** النظام مبني كبنية مستودع أحادي (`Monorepo`) باستخدام `pnpm workspaces` ولغة `TypeScript`، ويتكون من أربع حزم رئيسية ([package.json](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/package.json), [README.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/README.md)):
+**[حقيقة مثبتة]** النظام مبني كبنية مستودع أحادي (`Monorepo`) باستخدام `pnpm workspaces` ولغة `TypeScript`، ويتكون من أربع حزم رئيسية ([package.json](../../package.json), [README.md](../../README.md)):
 
 ```mermaid
 flowchart TB
@@ -44,22 +44,22 @@ flowchart TB
 ### مكونات المستودع الرئيسية
 1. **الخادم الخلفي (`apps/api`):**
    - مبني بإطار `NestJS 11` و`Prisma 6` فوق قاعدة بيانات `MySQL`.
-   - يخدم واجهات برمجية (`REST API`) تحت البادئة `/api` مع تفعيل `ValidationPipe` (`whitelist: true, forbidNonWhitelisted: true`) ([main.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/main.ts)).
-   - يضم بوابة اتصال لحظي (`CommunicationGateway`) عبر `Socket.IO` تحت المسار `/ws/communication` ([communication.gateway.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/modules/communication/communication.gateway.ts)).
+   - يخدم واجهات برمجية (`REST API`) تحت البادئة `/api` مع تفعيل `ValidationPipe` (`whitelist: true, forbidNonWhitelisted: true`) ([main.ts](../../apps/api/src/main.ts)).
+   - يضم بوابة اتصال لحظي (`CommunicationGateway`) عبر `Socket.IO` تحت المسار `/ws/communication` ([communication.gateway.ts](../../apps/api/src/modules/communication/communication.gateway.ts)).
 2. **لوحة الإدارة والوزارة (`apps/admin-web`):**
-   - مبنية بإطار `Next.js 15` (App Router) و`React 19` و`Tailwind CSS`، وتدعم العربية (`RTL`) والإنجليزية (`LTR`) والوضع الداكن والفاتح ([layout.tsx](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/admin-web/src/app/layout.tsx)).
+   - مبنية بإطار `Next.js 15` (App Router) و`React 19` و`Tailwind CSS`، وتدعم العربية (`RTL`) والإنجليزية (`LTR`) والوضع الداكن والفاتح ([layout.tsx](../../apps/admin-web/src/app/layout.tsx)).
    - تخدم ثلاث بوابات متميزة: بوابة مدير المنصة (`/super-admin`)، بوابة الوزارة (`/ministry`)، ولوحة المدرسة للمدير والوكيل والمشرف والمعلم (`/dashboard`).
 3. **تطبيق المستخدمين (`apps/app`):**
-   - مبني بإطار `Expo 58` و`React Native 0.88` للعمل على Android وiOS والويب ([package.json](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/app/package.json)).
-   - يخدم بشكل أساسي **الطلاب وأولياء الأمور** (5 تبويبات: المجموعات، الأكاديمي، المحادثات، الإشعارات، ملفي/الابن)، كما يدعم **المعلمين والإدارة** بواجهة مبسطة (3 تبويبات: المجموعات، المحادثات، الإشعارات) ([App.tsx](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/app/App.tsx)).
+   - مبني بإطار `Expo 58` و`React Native 0.88` للعمل على Android وiOS والويب ([package.json](../../apps/app/package.json)).
+   - يخدم بشكل أساسي **الطلاب وأولياء الأمور** (5 تبويبات: المجموعات، الأكاديمي، المحادثات، الإشعارات، ملفي/الابن)، كما يدعم **المعلمين والإدارة** بواجهة مبسطة (3 تبويبات: المجموعات، المحادثات، الإشعارات) ([App.tsx](../../apps/app/App.tsx)).
 4. **الحزمة المشتركة (`packages/shared`):**
-   - توحّد تعريفات الوحدات (`ModuleKey`)، الأدوار (`SchoolRole`)، شجرة الصلاحيات (`PERMISSION_TREE`)، قواعد التقييم (`grading.ts`)، سياسات القبول (`enrollment.ts`)، سياسات الطلاب (`student-policy.ts`)، صلاحيات الوزارة (`ministry.ts`)، ومنطق الحقول الديناميكية (`dynamic-fields.ts`) ([index.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/packages/shared/src/index.ts)).
+   - توحّد تعريفات الوحدات (`ModuleKey`)، الأدوار (`SchoolRole`)، شجرة الصلاحيات (`PERMISSION_TREE`)، قواعد التقييم (`grading.ts`)، سياسات القبول (`enrollment.ts`)، سياسات الطلاب (`student-policy.ts`)، صلاحيات الوزارة (`ministry.ts`)، ومنطق الحقول الديناميكية (`dynamic-fields.ts`) ([index.ts](../../packages/shared/src/index.ts)).
 
 ---
 
 ## 2. قاعدة البيانات والعلاقات (Database Schema)
 
-**[حقيقة مثبتة]** يحتوي ملف [schema.prisma](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/prisma/schema.prisma) (896 سطراً) على **32 نموذجاً (Model)** و**9 تعدادات (Enums)** موزعة على 10 أقسام منطقية:
+**[حقيقة مثبتة]** يحتوي ملف [schema.prisma](../../apps/api/prisma/schema.prisma) (896 سطراً) على **32 نموذجاً (Model)** و**9 تعدادات (Enums)** موزعة على 10 أقسام منطقية:
 
 | القسم في المخطط | النماذج (Models) | الغرض الأساسي |
 | :--- | :--- | :--- |
@@ -86,18 +86,18 @@ flowchart TB
 **[حقيقة مثبتة]** يعتمد النظام على ثلاث طبقات من الهوية والتحقق:
 1. **مستوى المنصة والوزارة (`User`):**
    - `isSuperAdmin`: صلاحيات كاملة على إدارة المدارس والوحدات وحسابات الوزارة (`TenantsController`).
-   - `isMinistryAdmin`: وصول للعرض عبر جميع المدارس وفق 6 صلاحيات دقيقة في `MinistryPermissions` ([ministry.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/packages/shared/src/ministry.ts)).
+   - `isMinistryAdmin`: وصول للعرض عبر جميع المدارس وفق 6 صلاحيات دقيقة في `MinistryPermissions` ([ministry.ts](../../packages/shared/src/ministry.ts)).
 2. **مستوى المدرسة (`SchoolMembership`):**
    - **6 أدوار ثابتة (`SchoolRole`):** `SCHOOL_ADMIN`, `VICE_PRINCIPAL`, `SUPERVISOR`, `TEACHER`, `PARENT`, `STUDENT`.
-   - **أدوار مخصصة شجرية (`CustomRole`):** تحتوي على شجرة من 36 صلاحية موزعة على 12 مجموعة في `PERMISSION_TREE` ([permissions.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/packages/shared/src/permissions.ts))، مع 7 قوالب افتراضية (مثل شؤون الطلاب، السكرتارية، المحاسب).
+   - **أدوار مخصصة شجرية (`CustomRole`):** تحتوي على شجرة من 36 صلاحية موزعة على 12 مجموعة في `PERMISSION_TREE` ([permissions.ts](../../packages/shared/src/permissions.ts))، مع 7 قوالب افتراضية (مثل شؤون الطلاب، السكرتارية، المحاسب).
 3. **نطاق الوصول للبيانات (`AccessScopeService`):**
-   - يعزل بيانات المعلم والمشرف وولي الأمر والطالب داخل المدرسة ([access-scope.service.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/access-scope/access-scope.service.ts))، ويمنع تداخل الصلاحيات إذا كان للمستخدم أكثر من دور في نفس المدرسة.
+   - يعزل بيانات المعلم والمشرف وولي الأمر والطالب داخل المدرسة ([access-scope.service.ts](../../apps/api/src/core/access-scope/access-scope.service.ts))، ويمنع تداخل الصلاحيات إذا كان للمستخدم أكثر من دور في نفس المدرسة.
 
 ---
 
 ## 4. محرك الحقول الديناميكية (Dynamic ERP Custom Fields)
 
-**[حقيقة مثبتة]** يتيح النظام للمدرسة تخصيص استماراتها عبر `CustomFieldDefinition` و`SchoolFieldOverride` ([custom-fields.service.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/custom-fields/custom-fields.service.ts)):
+**[حقيقة مثبتة]** يتيح النظام للمدرسة تخصيص استماراتها عبر `CustomFieldDefinition` و`SchoolFieldOverride` ([custom-fields.service.ts](../../apps/api/src/core/custom-fields/custom-fields.service.ts)):
 - يدعم 9 أنواع حقول (`TEXT`, `TEXTAREA`, `NUMBER`, `DATE`, `SELECT`, `MULTI_SELECT`, `BOOLEAN`, `PHONE`, `EMAIL`)، و3 مستويات رؤية (`ADMIN_ONLY`, `STAFF`, `PARENT_AND_STUDENT`)، وقواعد تحقق، وحزم جاهزة (`identity_admission`, `medical_emergency`, `services_uniform`).
 - **قيد حالي مثبت:** رغم أن `CustomFieldEntity` في المخطط يشمل `STUDENT, STAFF, PARENT, CLASSROOM, BUS, INVOICE`، فإن دالة `assertSupportedEntity` في الخادم تقصر التفعيل حالياً على **`STUDENT` فقط**.
 

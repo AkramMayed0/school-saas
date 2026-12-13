@@ -49,7 +49,7 @@ flowchart TB
 1. **اسم الفجوة:** خلل توجيه `/` وغياب نقطة تصدير التقارير في الخادم رغم وجود صلاحيتها.
 2. **القطاع والوظيفة:** `SEC-03` / `FN-03.02`.
 3. **شرح الوظيفة:** دخول مسؤول الوزارة مباشرة لبوابته، وتصدير التقارير من الخادم بشكل آمن ومراقب.
-4. **الوضع الحالي:** [page.tsx](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/admin-web/src/app/page.tsx) يوجه `isMinistryAdmin` إلى `/dashboard` بدلاً من `/ministry`؛ وصلاحية `canExportReports` في `ministry.ts` لا يقابلها endpoint في `MinistryController`.
+4. **الوضع الحالي:** [page.tsx](../../../../apps/admin-web/src/app/page.tsx) يوجه `isMinistryAdmin` إلى `/dashboard` بدلاً من `/ministry`؛ وصلاحية `canExportReports` في `ministry.ts` لا يقابلها endpoint في `MinistryController`.
 5. **الوضع في الأنظمة المرجعية:** التصدير الوزاري يتم عبر الخادم مع تدقيق ومحددات أمان.
 6. **الفرق:** خلل تجربة مستخدم عند الدخول المباشر، وتصدير محدود بما هو معروض بالمتصفح فقط.
 7. **الأسباب والآثار:** نسيان فحص `isMinistryAdmin` في الصفحة الجذرية، وعدم استكمال مسار التصدير في الخادم.

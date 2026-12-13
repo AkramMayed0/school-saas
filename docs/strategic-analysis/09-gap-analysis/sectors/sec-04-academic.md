@@ -23,7 +23,7 @@ flowchart LR
 1. **اسم الفجوة:** عدم قراءة نتائج الطالب الأكاديمية لاقتراح قرار الترحيل (نجاح/إكمال/إعادة) آلياً.
 2. **القطاع والوظيفة:** `SEC-04` / `FN-04.02`.
 3. **شرح الوظيفة:** في نهاية العام، يُنقَل الطلاب الناجحون للصف الأعلى والراسبون يُعادون؛ اقتراح القرار آلياً يوفر وقت الإدارة ويمنع الأخطاء.
-4. **الوضع الحالي:** `rolloverAcademicYear` في [school-admin.service.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/school-admin/school-admin.service.ts) يعتمد على قائمة قرارات يحددها المستخدم يدوياً لكل طالب.
+4. **الوضع الحالي:** `rolloverAcademicYear` في [school-admin.service.ts](../../../../apps/api/src/core/school-admin/school-admin.service.ts) يعتمد على قائمة قرارات يحددها المستخدم يدوياً لكل طالب.
 5. **الوضع في الأنظمة المرجعية:** `نظام نور` و`PowerSchool` يحسبان أهلية الترفيع بناءً على النتائج النهائية المعتمدة.
 6. **الفرق:** جهد يدوي كبير واحتمال خطأ بشري في المدارس الكبيرة.
 7. **الأسباب والآثار:** لانفصال `ExamGrade` عن المواد والسنوات الدراسية (`GAP-020`).
@@ -65,7 +65,7 @@ flowchart LR
 1. **اسم الفجوة:** وجود دالتين منفصلتين لحساب الفصول المتاحة للمستخدم.
 2. **القطاع والوظيفة:** `SEC-04` و`SEC-02`.
 3. **شرح الوظيفة:** تحديد الفصول التي يحق للمشرف أو المعلم رؤيتها.
-4. **الوضع الحالي:** `SchoolAdminService.getScopedClassroomIds` ([school-admin.service.ts#L66](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/school-admin/school-admin.service.ts#L66)) تكرر منطق `AccessScopeService.getStaffScopedClassroomIds` ولا تعالج ذوي الأدوار المخصصة فقط.
+4. **الوضع الحالي:** `SchoolAdminService.getScopedClassroomIds` ([school-admin.service.ts#L66](../../../../apps/api/src/core/school-admin/school-admin.service.ts#L66)) تكرر منطق `AccessScopeService.getStaffScopedClassroomIds` ولا تعالج ذوي الأدوار المخصصة فقط.
 5. **الوضع في الأنظمة المرجعية:** خدمة صلاحيات مركزية واحدة (`Single Source of Truth`).
 6. **الفرق:** خطر تباين السلوك الأمني بين وحدة وأخرى.
 7. **الأسباب والآثار:** بقاء دالة قديمة بعد إنشاء `AccessScopeService`.

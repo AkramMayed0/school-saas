@@ -22,7 +22,7 @@ flowchart LR
 1. **اسم الفجوة:** عدم وصول إشعار لولي الأمر عند صعود أو نزول ابنه، وعدم عرض سجل رحلاته في بطاقة الطالب بلوحة الإدارة.
 2. **القطاع والوظيفة:** `SEC-10` / `FN-10.02`.
 3. **شرح الوظيفة:** طمأنة ولي الأمر لحظياً عند ركوب الطالب للحافلة أو نزوله منها.
-4. **الوضع الحالي (أدلة الكود):** `TransportService.recordTripEvent` ([transport.service.ts#L206](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/modules/transport/transport.service.ts#L206)) يطلق `bus.trip_event` لكن لا يوجد `@OnEvent('bus.trip_event')` في `CommunicationService`. كما أن `StudentDetailDrawer.tsx` لا يستدعي `GET /transport/student/:id/events`.
+4. **الوضع الحالي (أدلة الكود):** `TransportService.recordTripEvent` ([transport.service.ts#L206](../../../../apps/api/src/modules/transport/transport.service.ts#L206)) يطلق `bus.trip_event` لكن لا يوجد `@OnEvent('bus.trip_event')` في `CommunicationService`. كما أن `StudentDetailDrawer.tsx` لا يستدعي `GET /transport/student/:id/events`.
 5. **الوضع في الأنظمة المرجعية:** تنبيهات النقل الفورية من أهم ميزات الأمان في التطبيقات المدرسية الحديثة.
 6. **الفرق:** الميزة مبنية بنسبة 80% ومقطوعة في الخطوة الأخيرة (الإشعار والعرض).
 7. **الأسباب والآثار:** نسيان إضافة المستمع في `CommunicationService`.

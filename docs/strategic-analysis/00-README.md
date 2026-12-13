@@ -48,33 +48,33 @@
 ## 4. فهرس الملفات والمخرجات
 
 ### ملفات المرحلة الأولى (مكتملة)
-1. [00-README.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/00-README.md) — فهرس المشروع ومنهجية المعرفات.
-2. [02-current-system-analysis.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/02-current-system-analysis.md) — التحليل الشامل للنظام الحالي (AS-IS): المكونات، قاعدة البيانات، التطبيقات، الاختبارات، والوثائق السابقة.
-3. [03-system-sector-map.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/03-system-sector-map.md) — الخريطة الهرمية الكاملة (`القطاع ← القسم ← الوحدة ← الوظيفة ← العملية`) مع مخططات Mermaid والأدلة البرمجية.
-4. [04-operational-analysis.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/04-operational-analysis.md) — التحليل التشغيلي للعمليات اليومية في المدارس.
-5. [05-administrative-analysis.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/05-administrative-analysis.md) — التحليل الإداري: الهيكلة، الصلاحيات، الترحيل السنوي، السياسات، والتدقيق.
-6. [06-technical-analysis.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/06-technical-analysis.md) — التحليل التقني والبرمجي: البنية المعمارية، الأمان، WebSockets، الاختبارات، والمشكلات الأولية.
-7. [07-ministry-readiness.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/07-ministry-readiness.md) — تقييم جاهزية النظام الحالي للعمل على مستوى الإدارات التعليمية ووزارة التربية والتعليم.
+1. [00-README.md](./00-README.md) — فهرس المشروع ومنهجية المعرفات.
+2. [02-current-system-analysis.md](./02-current-system-analysis.md) — التحليل الشامل للنظام الحالي (AS-IS): المكونات، قاعدة البيانات، التطبيقات، الاختبارات، والوثائق السابقة.
+3. [03-system-sector-map.md](./03-system-sector-map.md) — الخريطة الهرمية الكاملة (`القطاع ← القسم ← الوحدة ← الوظيفة ← العملية`) مع مخططات Mermaid والأدلة البرمجية.
+4. [04-operational-analysis.md](./04-operational-analysis.md) — التحليل التشغيلي للعمليات اليومية في المدارس.
+5. [05-administrative-analysis.md](./05-administrative-analysis.md) — التحليل الإداري: الهيكلة، الصلاحيات، الترحيل السنوي، السياسات، والتدقيق.
+6. [06-technical-analysis.md](./06-technical-analysis.md) — التحليل التقني والبرمجي: البنية المعمارية، الأمان، WebSockets، الاختبارات، والمشكلات الأولية.
+7. [07-ministry-readiness.md](./07-ministry-readiness.md) — تقييم جاهزية النظام الحالي للعمل على مستوى الإدارات التعليمية ووزارة التربية والتعليم.
 
 ### ملفات المرحلة الثانية (مكتملة)
-8. [08-competitor-benchmarking.md](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-competitor-benchmarking.md) — التقرير الرئيسي للتحليل المرجعي العالمي، ومصفوفة المقارنة، ومراجعة المرحلة الأولى.
+8. [08-competitor-benchmarking.md](./08-competitor-benchmarking.md) — التقرير الرئيسي للتحليل المرجعي العالمي، ومصفوفة المقارنة، ومراجعة المرحلة الأولى.
 9. مجلد التقارير الفردية للأنظمة المرجعية (`08-benchmarking/`):
-   - [PowerSchool](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/01-powerschool.md) | [Fedena](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/02-fedena.md) | [Skyward](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/03-skyward.md) | [Veracross](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/04-veracross.md) | [OpenEduCat](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/05-openeducat.md) | [OpenEMIS](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/06-openemis.md) | [نظام نور السعودي](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/07-noor-saudi.md) | [Classera](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/08-classera.md) | [UNESCO EMIS](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/08-benchmarking/09-unesco-emis.md)
+   - [PowerSchool](./08-benchmarking/01-powerschool.md) | [Fedena](./08-benchmarking/02-fedena.md) | [Skyward](./08-benchmarking/03-skyward.md) | [Veracross](./08-benchmarking/04-veracross.md) | [OpenEduCat](./08-benchmarking/05-openeducat.md) | [OpenEMIS](./08-benchmarking/06-openemis.md) | [نظام نور السعودي](./08-benchmarking/07-noor-saudi.md) | [Classera](./08-benchmarking/08-classera.md) | [UNESCO EMIS](./08-benchmarking/09-unesco-emis.md)
 
 ### ملفات المرحلة الثالثة (مكتملة)
 10. مجلد تحليل الفجوات الشامل (`09-gap-analysis/`):
-    - [الملخص التنفيذي المبسط](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/00-executive-summary.md)
-    - [سجل الفجوات الموحد (`GAP-001` – `GAP-034`)](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/01-unified-gap-register.md)
-    - [مصفوفة الأولويات والمخاطر](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/02-priority-and-risk-matrix.md)
-    - [مصفوفة العلاقات بين القطاعات](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/03-cross-sector-dependencies.md)
-    - [سجل المعلومات المجهولة المحدث (`UNK-01` – `UNK-28`)](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/04-updated-unknowns-register.md)
-    - [بنك أسئلة المقابلات الأولي (`Q-001` – `Q-024`)](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/05-preliminary-interview-bank.md)
-    - [قائمة الوثائق المطلوب جمعها](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/06-documents-to-collect.md)
-    - تقارير القطاعات التفصيلية (`09-gap-analysis/sectors/`): [SEC-01](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-01-platform.md) | [SEC-02](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-02-identity-rbac.md) | [SEC-03](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-03-ministry.md) | [SEC-04](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-04-academic.md) | [SEC-05](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-05-students.md) | [SEC-06](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-06-academics-grading.md) | [SEC-07](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-07-attendance.md) | [SEC-08](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-08-communication.md) | [SEC-09](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-09-finance.md) | [SEC-10](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-10-transport.md) | [SEC-11](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09-gap-analysis/sectors/sec-11-customization.md)
+    - [الملخص التنفيذي المبسط](./09-gap-analysis/00-executive-summary.md)
+    - [سجل الفجوات الموحد (`GAP-001` – `GAP-034`)](./09-gap-analysis/01-unified-gap-register.md)
+    - [مصفوفة الأولويات والمخاطر](./09-gap-analysis/02-priority-and-risk-matrix.md)
+    - [مصفوفة العلاقات بين القطاعات](./09-gap-analysis/03-cross-sector-dependencies.md)
+    - [سجل المعلومات المجهولة المحدث (`UNK-01` – `UNK-28`)](./09-gap-analysis/04-updated-unknowns-register.md)
+    - [بنك أسئلة المقابلات الأولي (`Q-001` – `Q-024`)](./09-gap-analysis/05-preliminary-interview-bank.md)
+    - [قائمة الوثائق المطلوب جمعها](./09-gap-analysis/06-documents-to-collect.md)
+    - تقارير القطاعات التفصيلية (`09-gap-analysis/sectors/`): [SEC-01](./09-gap-analysis/sectors/sec-01-platform.md) | [SEC-02](./09-gap-analysis/sectors/sec-02-identity-rbac.md) | [SEC-03](./09-gap-analysis/sectors/sec-03-ministry.md) | [SEC-04](./09-gap-analysis/sectors/sec-04-academic.md) | [SEC-05](./09-gap-analysis/sectors/sec-05-students.md) | [SEC-06](./09-gap-analysis/sectors/sec-06-academics-grading.md) | [SEC-07](./09-gap-analysis/sectors/sec-07-attendance.md) | [SEC-08](./09-gap-analysis/sectors/sec-08-communication.md) | [SEC-09](./09-gap-analysis/sectors/sec-09-finance.md) | [SEC-10](./09-gap-analysis/sectors/sec-10-transport.md) | [SEC-11](./09-gap-analysis/sectors/sec-11-customization.md)
 
 ### ملفات المرحلة 3.5 (قيد التنفيذ — القطاع التجريبي الأول مكتمل)
 11. مجلد التحليل المرجعي العميق للعمليات وقواعد العمل (`09.5-deep-workflow-benchmarking/`):
-    - [قطاع شؤون الطلاب والقبول والتسجيل (`SEC-05`)](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/docs/strategic-analysis/09.5-deep-workflow-benchmarking/sec-05-students-admissions.md)
+    - [قطاع شؤون الطلاب والقبول والتسجيل (`SEC-05`)](./09.5-deep-workflow-benchmarking/sec-05-students-admissions.md)
 
 ### ملفات المراحل القادمة (مخططة — بانتظار اعتماد المرحلة 3.5)
 - `01-executive-summary.md` — الملخص التنفيذي الشامل (يُستكمل بعد اكتمال المراحل).

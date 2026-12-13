@@ -42,6 +42,6 @@
 
 ## روابط مرجعية ذات صلة
 
-- [سجل الفجوات الموحد (المرحلة الثالثة)](../../../09-gap-analysis/00-gap-register.md)
+- [سجل الفجوات الموحد (المرحلة الثالثة)](../../../09-gap-analysis/01-unified-gap-register.md)
 - [وثائق قطاع شؤون الطلاب (SEC-05)](../../../../system-blueprint/SEC-05-student-affairs/00-README.md)
 - [وثائق قطاع الإدارة الأكاديمية (SEC-04)](../../../../system-blueprint/SEC-04-academic-management/00-README.md)

@@ -28,7 +28,7 @@ flowchart LR
 1. **اسم الفجوة:** اعتماد مسارات برمجية على الأدوار الثابتة (`@Roles`) وتجاهل الصلاحيات المخصصة (`@RequirePermission`).
 2. **القطاع والوظيفة:** `SEC-02` / `FN-02.02` (ويؤثر على `SEC-04`, `SEC-09`, `SEC-10`, `SEC-11`).
 3. **شرح الوظيفة:** السماح للأدوار المخصصة (مثل المحاسب أو شؤون الطلاب) بالوصول إلى شاشاتها دون الحاجة لمنحهم دور "مدير مدرسة".
-4. **الوضع الحالي (أدلة الكود):** `RolesGuard` ([roles.guard.ts#L125-L134](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/guards/roles.guard.ts#L125-L134)) يسمح بالمرور إذا تطابق الدور أو الصلاحية؛ لكن مسارات مثل `POST /finance/invoices/installments` و`GET /audit-logs` و`PATCH /school-admin/academic-years` تضع `@Roles` فقط بدون `@RequirePermission`.
+4. **الوضع الحالي (أدلة الكود):** `RolesGuard` ([roles.guard.ts#L125-L134](../../../../apps/api/src/core/guards/roles.guard.ts#L125-L134)) يسمح بالمرور إذا تطابق الدور أو الصلاحية؛ لكن مسارات مثل `POST /finance/invoices/installments` و`GET /audit-logs` و`PATCH /school-admin/academic-years` تضع `@Roles` فقط بدون `@RequirePermission`.
 5. **الوضع في الأنظمة المرجعية:** `OpenEduCat` و`OpenEMIS` و`PowerSchool` تربط كل إجراء بصلاحية ذرية (`Permission`) وليس بمسمى وظيفي جامد.
 6. **الفرق:** شجرة الـ 36 صلاحية موجودة في الواجهة لكنها معطلة جزئياً في الخادم.
 7. **الأسباب والآثار:** نسيان إضافة `@RequirePermission` على المسارات القديمة؛ الأثر: يُمنع المحاسب من إدارة الأقساط، أو يضطر المدير لمنحه دور وكيل مدرسة فيرى كل شيء!
@@ -49,7 +49,7 @@ flowchart LR
 1. **اسم الفجوة:** تجاهل `customRoles` في شرط تحميل بيانات لوحة الإدارة.
 2. **القطاع والوظيفة:** `SEC-02` / `FN-02.02`.
 3. **شرح الوظيفة:** تحميل بيانات المدرسة في `/dashboard` عند دخول أي موظف مصرح له.
-4. **الوضع الحالي:** في [dashboard/page.tsx#L411-L412](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/admin-web/src/app/dashboard/page.tsx#L411-L412)، متغير `staffAllowed` يفحص الأدوار الثابتة فقط وينسى `customRoles.length > 0`، رغم أن الواجهة تسمح بدخوله!
+4. **الوضع الحالي:** في [dashboard/page.tsx#L411-L412](../../../../apps/admin-web/src/app/dashboard/page.tsx#L411-L412)، متغير `staffAllowed` يفحص الأدوار الثابتة فقط وينسى `customRoles.length > 0`، رغم أن الواجهة تسمح بدخوله!
 5. **الوضع في الأنظمة المرجعية:** تحميل الجلسة يعتمد على مصفوفة الصلاحيات الفعلية لا على اسم الدور.
 6. **الفرق:** الموظف بدور مخصص يرى شاشة فارغة بلا بيانات.
 7. **الأسباب والآثار:** سهو برمجي؛ يعطل العمل الفعلي لأي دور مخصص جديد.
@@ -70,7 +70,7 @@ flowchart LR
 1. **اسم الفجوة:** سجل التدقيق غير مرئي للإدارة، ولا يغطي الماليات والأدوار وبحث الوزارة في ملفات الطلاب.
 2. **القطاع والوظيفة:** `SEC-02` / `FN-02.04` و`SEC-03`.
 3. **شرح الوظيفة:** توثيق "من فعل ماذا ومتى" لحماية الخصوصية ومنع التلاعب المالي أو التسريب.
-4. **الوضع الحالي:** `GET /api/audit-logs` موجود في [audit-log.controller.ts](file:///c:/Users/Admin/.gemini/antigravity/scratch/school-saas/apps/api/src/core/audit-log/audit-log.controller.ts) لكن لا توجد شاشة له في `admin-web`، كما أن `FinanceService` و`MinistryService` و`CustomRolesService` لا تسجل فيه، وجدول `AuditLog` يشترط `schoolId` غير فارغ.
+4. **الوضع الحالي:** `GET /api/audit-logs` موجود في [audit-log.controller.ts](../../../../apps/api/src/core/audit-log/audit-log.controller.ts) لكن لا توجد شاشة له في `admin-web`، كما أن `FinanceService` و`MinistryService` و`CustomRolesService` لا تسجل فيه، وجدول `AuditLog` يشترط `schoolId` غير فارغ.
 5. **الوضع في الأنظمة المرجعية:** معايير `UNESCO EMIS` تشدد على تسجيل أي وصول للبيانات الشخصية (`PII`)، والأنظمة المالية تسجل كل تعديل أو حذف فاتورة.
 6. **الفرق:** السجل موجود جزئياً لشؤون الطلاب فقط وبلا واجهة عرض.
 7. **الأسباب والآثار:** ركزت المراحل السابقة على الحقول الديناميكية؛ الأثر هو غياب المساءلة المالية والوزارية.
