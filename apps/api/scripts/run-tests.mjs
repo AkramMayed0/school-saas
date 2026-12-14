@@ -44,110 +44,119 @@ export function selectFilesByMode(allFiles, mode) {
   return null;
 }
 
-function isSyntheticFileLevelEvent(data) {
-  if (!data || !data.file) return false;
-  return (
-    data.nesting === 0 &&
-    path.resolve(String(data.name)) === path.resolve(String(data.file))
-  );
-}
+const TEST_OUTCOMES = ['passed', 'failed', 'cancelled', 'skipped', 'todo'];
+const SUMMARY_COUNTS = [...TEST_OUTCOMES, 'tests', 'suites', 'topLevel'];
 
 export function evaluateStructuredEvents(events, expectedFiles) {
-  const fileStats = new Map();
-  for (const file of expectedFiles) {
-    fileStats.set(path.resolve(file), {
-      genuinePassed: 0,
-      failed: 0,
-      skipped: 0,
-      todo: 0,
-      cancelled: 0,
-      summarySeen: false,
-    });
-  }
-
-  let globalSummary = null;
+  const fileStats = new Map(expectedFiles.map((file) => [
+    path.resolve(file),
+    { summary: undefined, counts: emptyCounts() },
+  ]));
+  const errors = [];
+  let globalSummary;
 
   for (const ev of events) {
     const data = ev?.data;
-    if (!data) continue;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      errors.push('Malformed structured test event.');
+      continue;
+    }
 
+    if (ev.type === 'test:summary' && data.file === undefined) {
+      if (globalSummary) errors.push('Duplicate global test:summary evidence.');
+      globalSummary = data;
+      continue;
+    }
+
+    const file = typeof data.file === 'string' && path.resolve(data.file);
+    const stats = fileStats.get(file);
+    if (!stats) {
+      errors.push('Structured test event refers to an unexpected or missing test file.');
+      continue;
+    }
     if (ev.type === 'test:summary') {
-      if (data.file) {
-        const stats = fileStats.get(path.resolve(String(data.file)));
-        if (stats) {
-          stats.summarySeen = true;
-          stats.cancelled += Number(data.counts?.cancelled ?? 0);
-        }
-      } else {
-        globalSummary = data;
+      if (stats.summary) errors.push(`Duplicate test:summary evidence for "${file}".`);
+      stats.summary = data;
+      continue;
+    }
+
+    const kind = data.details?.type;
+    if (
+      (ev.type !== 'test:pass' && ev.type !== 'test:fail') ||
+      (kind !== 'test' && kind !== 'suite') ||
+      typeof data.name !== 'string' ||
+      !Number.isSafeInteger(data.nesting) || data.nesting < 0
+    ) {
+      errors.push(`Malformed test outcome event for "${file}".`);
+      continue;
+    }
+
+    if (data.nesting === 0) stats.counts.topLevel += 1;
+    if (kind === 'suite') {
+      stats.counts.suites += 1;
+      if (ev.type === 'test:fail' && !data.todo) {
+        errors.push(`A suite failed in "${file}".`);
       }
       continue;
     }
 
-    const fileKey = data.file ? path.resolve(String(data.file)) : null;
-    const stats = fileKey ? fileStats.get(fileKey) : null;
-    if (!stats) continue;
+    stats.counts.tests += 1;
+    if (data.skip) stats.counts.skipped += 1;
+    else if (data.todo) stats.counts.todo += 1;
+    else if (ev.type === 'test:pass') stats.counts.passed += 1;
+    else stats.counts.failed += 1;
+  }
 
-    if (ev.type === 'test:fail') {
-      if (data.details?.type !== 'suite') {
-        stats.failed += 1;
-      }
+  const total = emptyCounts();
+  for (const [file, { summary, counts }] of fileStats) {
+    // Process isolation supplies a summary for a real suite on Node 22 and 24.
+    // An empty file may only emit a synthetic pass, with no file summary.
+    if (!summary) {
+      errors.push(`Missing test:summary evidence for "${file}".`);
       continue;
     }
-
-    if (ev.type === 'test:pass') {
-      if (data.details?.type === 'suite') continue;
-      if (isSyntheticFileLevelEvent(data)) continue;
-      if (data.skip) {
-        stats.skipped += 1;
-        continue;
-      }
-      if (data.todo) {
-        stats.todo += 1;
-        continue;
-      }
-      stats.genuinePassed += 1;
+    verifySummary(summary, `File "${file}"`, counts, errors);
+    if (counts.passed === 0) {
+      errors.push(`File "${file}" executed 0 genuine passing test cases.`);
+    }
+    for (const key of SUMMARY_COUNTS) {
+      total[key] += counts[key];
     }
   }
 
-  const errors = [];
-  if (!globalSummary) {
-    errors.push('Missing global test:summary evidence.');
+  if (globalSummary) {
+    verifySummary(globalSummary, 'Global', total, errors);
   } else {
-    if (Number(globalSummary.counts?.failed ?? 0) > 0) {
-      errors.push(`Global summary reported ${globalSummary.counts.failed} failed test(s).`);
-    }
-    if (Number(globalSummary.counts?.cancelled ?? 0) > 0) {
-      errors.push(`Global summary reported ${globalSummary.counts.cancelled} cancelled test(s).`);
-    }
+    errors.push('Missing global test:summary evidence.');
   }
 
-  let totalGenuinePassed = 0;
-  for (const [file, stats] of fileStats.entries()) {
-    totalGenuinePassed += stats.genuinePassed;
-    if (stats.failed > 0) {
-      errors.push(`File "${file}" had ${stats.failed} failed test(s).`);
-    }
-    if (stats.cancelled > 0) {
-      errors.push(`File "${file}" had ${stats.cancelled} cancelled test(s).`);
-    }
-    if (stats.genuinePassed === 0) {
-      errors.push(
-        `File "${file}" executed 0 genuine passing test cases (skipped=${stats.skipped}, todo=${stats.todo}, summarySeen=${stats.summarySeen}).`,
-      );
-    }
-  }
+  return { ok: errors.length === 0, totalGenuinePassed: total.passed, errors };
+}
 
-  if (totalGenuinePassed === 0) {
-    errors.push('Zero genuine passing test cases were executed across all discovered files.');
-  }
+function emptyCounts() {
+  return Object.fromEntries(SUMMARY_COUNTS.map((key) => [key, 0]));
+}
 
-  return {
-    ok: errors.length === 0,
-    totalGenuinePassed,
-    errors,
-    fileStats,
-  };
+function verifySummary(summary, label, observed, errors) {
+  const { counts, success } = summary;
+  if (
+    typeof success !== 'boolean' ||
+    !counts ||
+    SUMMARY_COUNTS.some((key) => !Number.isSafeInteger(counts[key]) || counts[key] < 0)
+  ) {
+    errors.push(`${label} test:summary is malformed.`);
+    return;
+  }
+  // Node can roll a child cancellation into a global failure. Reject either
+  // before reconciling the counts of a successful run.
+  if (!success || counts.failed > 0 || counts.cancelled > 0) {
+    errors.push(`${label} test:summary reports failure or cancellation.`);
+    return;
+  }
+  const mismatches = SUMMARY_COUNTS.filter((key) => counts[key] !== observed[key]);
+  if (mismatches.length > 0) {
+    errors.push(`${label} test:summary disagrees with execution events (${mismatches.join(', ')}).`);
+  }
 }
 
 /**
@@ -200,8 +209,11 @@ export function runTestSuite({
       ...selectedFiles,
     ];
 
-    const childEnv = { ...process.env };
-    delete childEnv.NODE_TEST_CONTEXT;
+    // Run with Node's default process isolation and no inherited test filters.
+    // Environment variable names are case-insensitive on Windows.
+    const childEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !/^(NODE_OPTIONS|NODE_TEST_CONTEXT)$/i.test(key)),
+    );
 
     const result = spawnImpl(process.execPath, args, {
       stdio: quiet ? 'ignore' : 'inherit',

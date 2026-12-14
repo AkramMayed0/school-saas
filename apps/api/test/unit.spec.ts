@@ -13,6 +13,7 @@ import { sanitizeCsvCell, serializeCsv } from '../src/core/common/csv.util';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { RateLimitGuard } from '../src/core/guards/rate-limit.guard';
 import { Reflector } from '@nestjs/core';
@@ -468,6 +469,95 @@ test('TestRunner: reports signal on abnormal termination and ignores TEST_DIST_D
     assert.equal(runnerSrc.includes('process.env.TEST_DIST_DIR'), false);
     const pkgJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     assert.match(pkgJson.scripts['test:build'], /rmSync\('dist-test'/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TestRunner: ignores inherited Node test selection and execution options', async () => {
+  const runner = await loadTestRunnerModule();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-env-'));
+  const previousOptions = process.env.NODE_OPTIONS;
+  try {
+    const contents = 'const { test } = require("node:test"); test("kept", () => {}); test("excluded", () => {});';
+    fs.writeFileSync(path.join(tmp, 'first.spec.js'), contents);
+    fs.writeFileSync(path.join(tmp, 'second.spec.js'), contents);
+
+    for (const options of [
+      '--test-name-pattern=kept',
+      '--test-skip-pattern=excluded',
+      '--test-shard=1/2',
+    ]) {
+      process.env.NODE_OPTIONS = options;
+      const result = runner.runTestSuite({ testRoot: tmp, quiet: true });
+      assert.equal(result.status, 0, result.error);
+      assert.equal(result.evaluation.totalGenuinePassed, 4, options);
+    }
+  } finally {
+    if (previousOptions === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = previousOptions;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TestRunner: rejects missing, malformed and inconsistent structured summaries', async () => {
+  const runner = await loadTestRunnerModule();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-summary-'));
+  type Event = { type: string; data: { file?: string; name?: string } };
+  const isSummary = (event: Event) => event.type === 'test:summary';
+  const isGlobal = (event: Event) => isSummary(event) && event.data.file === undefined;
+  const evidencePath = (args: readonly string[]) =>
+    args.find((arg) => arg.startsWith('--test-reporter-destination=') &&
+      arg.endsWith('events.ndjson'))!.slice('--test-reporter-destination='.length);
+
+  try {
+    fs.writeFileSync(path.join(tmp, 'first.spec.js'), `
+      const { describe, test } = require('node:test');
+      describe('outer', () => describe('inner', () => {
+        test('first', () => {});
+        test('second', () => {});
+        test.skip('skipped', () => {});
+        test.todo('todo', () => { throw Error('expected TODO'); });
+      }));
+    `);
+    fs.writeFileSync(path.join(tmp, 'second.spec.js'),
+      "require('node:test').test('third', () => {});");
+
+    let events: Event[] = [];
+    const valid = runner.runTestSuite({
+      testRoot: tmp,
+      quiet: true,
+      spawnImpl: (exe: string, args: string[], options: Parameters<typeof spawnSync>[2]) => {
+        const child = spawnSync(exe, args, options);
+        if (child.status === 0) {
+          events = fs.readFileSync(evidencePath(args), 'utf8').trim()
+            .split(/\r?\n/).map((line) => JSON.parse(line));
+        }
+        return child;
+      },
+    });
+    assert.equal(valid.status, 0, valid.error);
+    assert.equal(valid.evaluation.totalGenuinePassed, 3);
+
+    const cases: Array<[Event[], RegExp]> = [
+      [events.filter((event) => !isGlobal(event)), /Missing global test:summary/],
+      [events.filter((event) => !isSummary(event) || isGlobal(event)), /Missing test:summary.*first\.spec/],
+      [events.map((event) => isGlobal(event) ? { ...event, data: {} } : event), /Global test:summary is malformed/],
+      [events.filter((event) => event.type !== 'test:pass' || event.data.name !== 'second'),
+        /test:summary disagrees with execution events.*passed/],
+    ];
+    for (const [modified, message] of cases) {
+      const invalid = runner.runTestSuite({
+        testRoot: tmp,
+        quiet: true,
+        spawnImpl: (_exe: string, args: string[]) => {
+          fs.writeFileSync(evidencePath(args), modified.map((event) => JSON.stringify(event)).join('\n'));
+          return { status: 0 };
+        },
+      });
+      assert.equal(invalid.status, 1);
+      assert.match(invalid.error, message);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
