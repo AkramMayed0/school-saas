@@ -1,5 +1,6 @@
 ## Task & Summary
 - **Task ID:** `TSK-XX-XXX` (e.g., `TSK-11-002`)
+- **Issue:** <!-- e.g., Refs #24 or Closes #24 -->
 - **Summary:** <!-- Briefly describe what this PR changes and why -->
 
 ## Changed Files
@@ -34,3 +35,4 @@
 - [ ] Tested locally without `.env` secrets committed
 - [ ] Updated `.env.example` if new environment variables were added
 - [ ] Typecheck passes (`pnpm typecheck`)
+- [ ] CI `verify` passes on the exact candidate SHA and PR is ready for `@AkramMayed0` review (`OD-003`)
