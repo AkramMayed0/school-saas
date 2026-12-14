@@ -52,6 +52,16 @@ export class CustomRolesController {
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
+  @Post('initialize-defaults')
+  initializeDefaults(
+    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @CurrentUser() user: AuthUserPayload,
+  ) {
+    return this.customRolesService.initializeDefaultRoles(req.schoolId, buildActor(user, req));
+  }
+
+  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('roles.manage')
   @Post()
   createRole(
     @Req() req: { schoolId: string; schoolRoles?: SchoolRole[]; schoolPermissions?: string[]; ip?: string; headers?: Record<string, string> },

@@ -151,6 +151,7 @@ export function RolesTreePanel({
   const [newParentId, setNewParentId] = useState<string>('');
   const [copyFromId, setCopyFromId] = useState<string>('');
   const [creating, setCreating] = useState(false);
+  const [initializingDefaults, setInitializingDefaults] = useState(false);
 
   const loadRoles = useCallback(async () => {
     setLoading(true);
@@ -168,6 +169,25 @@ export function RolesTreePanel({
   useEffect(() => {
     void loadRoles();
   }, [loadRoles]);
+
+  async function handleInitializeDefaults() {
+    setInitializingDefaults(true);
+    setError('');
+    try {
+      const res = await apiFetch<{ initialized: boolean; roles: CustomRoleItem[] }>(
+        '/roles/initialize-defaults',
+        { method: 'POST', schoolId },
+      );
+      setRoles(res.roles ?? []);
+      toast.success(
+        isAr ? 'تمت تهيئة الأدوار الافتراضية بنجاح' : 'Default roles initialized',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to initialize default roles');
+    } finally {
+      setInitializingDefaults(false);
+    }
+  }
 
   const editingRole = useMemo(
     () => roles.find((r) => r.id === editingId) ?? null,
@@ -608,12 +628,32 @@ export function RolesTreePanel({
           {/* Left Area: Visual Org Tree Canvas with Pan & Zoom */}
           <div className="min-w-0">
             {roles.length === 0 ? (
-              <EmptyState
-                title={isAr ? 'لا توجد أدوار بعد' : 'No roles yet'}
-                description={
-                  isAr ? 'أنشئ أول دور مخصص لمدرستك' : 'Create your first custom role'
-                }
-              />
+              <div className="space-y-3 text-center">
+                <EmptyState
+                  title={isAr ? 'لا توجد أدوار بعد' : 'No roles yet'}
+                  description={
+                    isAr
+                      ? 'قم بتهيئة الأدوار الافتراضية أو أنشئ أول دور مخصص لمدرستك'
+                      : 'Initialize default roles or create your first custom role'
+                  }
+                />
+                <div className="flex justify-center">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void handleInitializeDefaults()}
+                    disabled={initializingDefaults}
+                  >
+                    {initializingDefaults
+                      ? isAr
+                        ? 'جاري التهيئة...'
+                        : 'Initializing...'
+                      : isAr
+                        ? 'تهيئة الأدوار الافتراضية'
+                        : 'Initialize Default Roles'}
+                  </Button>
+                </div>
+              </div>
             ) : (
               <div className="rounded-md border border-academic-border bg-academic-bg/40 p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-academic-border">

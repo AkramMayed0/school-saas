@@ -89,34 +89,39 @@ export class HomeworkService {
     dto: UpdateGradingConfigDto,
     actor?: AuditActorContext,
   ) {
-    const existing = await this.prisma.school.findUnique({
-      where: { id: schoolId },
-      select: { gradingConfig: true },
-    });
-    const before = normalizeGradingConfig(existing?.gradingConfig);
-    const normalized = normalizeGradingConfig(dto);
-    await this.prisma.$transaction(async (tx) => {
+    if (!actor?.actorUserId) {
+      throw new BadRequestException('Audit actor context is required');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM School WHERE id = ${schoolId} FOR UPDATE`;
+      const school = await tx.school.findUnique({
+        where: { id: schoolId },
+        select: { gradingConfig: true },
+      });
+      if (!school) {
+        throw new NotFoundException('School not found');
+      }
+      const before = normalizeGradingConfig(school.gradingConfig);
+      const normalized = normalizeGradingConfig(dto);
       await tx.school.update({
         where: { id: schoolId },
         data: { gradingConfig: normalized as unknown as Prisma.InputJsonValue },
       });
-      if (actor) {
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action: 'GRADING_CONFIG_UPDATED',
-            entityType: 'School',
-            entityId: schoolId,
-            metadata: { before, after: normalized },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
-          },
-          tx,
-        );
-      }
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: actor.actorUserId,
+          action: 'GRADING_CONFIG_UPDATED',
+          entityType: 'School',
+          entityId: schoolId,
+          metadata: { before, after: normalized },
+          ipAddress: actor.ipAddress,
+          userAgent: actor.userAgent,
+        },
+        tx,
+      );
+      return { config: normalized };
     });
-    return { config: normalized };
   }
 
   async createHomework(
