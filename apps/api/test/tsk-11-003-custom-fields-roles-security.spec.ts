@@ -138,6 +138,7 @@ before(async () => {
   await createMember(`manager_a_${suffix}`, fx.schoolAId, SchoolRole.TEACHER, [
     'roles.manage',
     'custom_fields.manage',
+    'students.view',
   ]);
 
   const fieldA = await prisma.customFieldDefinition.create({
@@ -361,4 +362,101 @@ test('5. Mass assignment, schoolId spoofing, and system role deactivation are re
     { isActive: false },
   );
   assert.equal(deactivateSysAdmin.status, 400);
+});
+
+test('6. Privilege escalation & unauthorized permission delegation are blocked (403)', async () => {
+  // Delegated manager holds roles.manage + custom_fields.manage + students.view, NOT audit_logs.view or staff.manage
+  const escalateCreate = await http('POST', '/api/roles', fx.delegatedManagerToken, fx.schoolAId, {
+    nameAr: 'تصعيد صلاحيات',
+    nameEn: 'Escalated Role',
+    permissions: ['students.view', 'audit_logs.view'],
+  });
+  assert.equal(escalateCreate.status, 403);
+
+  // Create a role within own permissions, then try to escalate it via PATCH
+  const okRole = await http('POST', '/api/roles', fx.delegatedManagerToken, fx.schoolAId, {
+    nameAr: 'دور محدود',
+    nameEn: 'Scoped Role',
+    permissions: ['students.view'],
+  });
+  assert.equal(okRole.status, 201);
+
+  const escalatePatch = await http(
+    'PATCH',
+    `/api/roles/${okRole.body.id}`,
+    fx.delegatedManagerToken,
+    fx.schoolAId,
+    { permissions: ['students.view', 'staff.manage'] },
+  );
+  assert.equal(escalatePatch.status, 403);
+
+  // Cannot edit or delete a role (schoolARoleId) that has permissions the caller does not hold (staff.view)
+  const editHigherRole = await http(
+    'PATCH',
+    `/api/roles/${fx.schoolARoleId}`,
+    fx.delegatedManagerToken,
+    fx.schoolAId,
+    { nameAr: 'تعديل دور أعلى' },
+  );
+  assert.equal(editHigherRole.status, 403);
+
+  const deleteHigherRole = await http(
+    'DELETE',
+    `/api/roles/${fx.schoolARoleId}`,
+    fx.delegatedManagerToken,
+    fx.schoolAId,
+  );
+  assert.equal(deleteHigherRole.status, 403);
+});
+
+test('7. Protected system role metadata (permissions, name, parentRoleId) cannot be modified', async () => {
+  const modPerms = await http(
+    'PATCH',
+    `/api/roles/${fx.schoolASystemAdminRoleId}`,
+    fx.adminAToken,
+    fx.schoolAId,
+    { permissions: ['students.view'] },
+  );
+  assert.equal(modPerms.status, 403);
+
+  const modName = await http(
+    'PATCH',
+    `/api/roles/${fx.schoolASystemAdminRoleId}`,
+    fx.adminAToken,
+    fx.schoolAId,
+    { nameAr: 'اسم معدل' },
+  );
+  assert.equal(modName.status, 400);
+
+  const modParent = await http(
+    'PATCH',
+    `/api/roles/${fx.schoolASystemAdminRoleId}`,
+    fx.adminAToken,
+    fx.schoolAId,
+    { parentRoleId: fx.schoolARoleId },
+  );
+  assert.equal(modParent.status, 400);
+});
+
+test('8. Delegated custom_fields.manage sees ADMIN_ONLY & presets; unprivileged roles do not', async () => {
+  // schoolAFieldId was created with default visibility ADMIN_ONLY
+  const mgrSchema = await http(
+    'GET',
+    '/api/custom-fields?entityType=STUDENT&includeInactive=true',
+    fx.delegatedManagerToken,
+    fx.schoolAId,
+  );
+  assert.equal(mgrSchema.status, 200);
+  assert.ok(mgrSchema.body.definitions.some((d: any) => d.id === fx.schoolAFieldId));
+  assert.ok(Array.isArray(mgrSchema.body.presets) && mgrSchema.body.presets.length > 0);
+
+  const teacherSchema = await http(
+    'GET',
+    '/api/custom-fields?entityType=STUDENT&includeInactive=true',
+    fx.teacherToken,
+    fx.schoolAId,
+  );
+  assert.equal(teacherSchema.status, 200);
+  assert.equal(teacherSchema.body.definitions.some((d: any) => d.id === fx.schoolAFieldId), false);
+  assert.deepEqual(teacherSchema.body.presets, []);
 });

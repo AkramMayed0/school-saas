@@ -51,9 +51,10 @@ function buildActor(
 export class CustomFieldsController {
   constructor(private readonly customFieldsService: CustomFieldsService) {}
 
+  @RequirePermission('custom_fields.manage')
   @Get()
   getSchema(
-    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[]; schoolPermissions?: string[] },
     @Query('entityType') entityType: CustomFieldEntity = CustomFieldEntity.STUDENT,
     @Query('includeInactive') includeInactive?: string,
   ) {
@@ -62,6 +63,7 @@ export class CustomFieldsController {
       entityType,
       req.schoolRoles,
       includeInactive === 'true',
+      req.schoolPermissions ?? [],
     );
   }
 

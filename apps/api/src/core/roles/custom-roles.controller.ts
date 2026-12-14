@@ -54,33 +54,49 @@ export class CustomRolesController {
   @RequirePermission('roles.manage')
   @Post()
   createRole(
-    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @Req() req: { schoolId: string; schoolRoles?: SchoolRole[]; schoolPermissions?: string[]; ip?: string; headers?: Record<string, string> },
     @CurrentUser() user: AuthUserPayload,
     @Body() dto: CreateCustomRoleDto,
   ) {
-    return this.customRolesService.createRole(req.schoolId, dto, buildActor(user, req));
+    return this.customRolesService.createRole(
+      req.schoolId,
+      dto,
+      buildActor(user, req),
+      { schoolRoles: req.schoolRoles ?? [], schoolPermissions: req.schoolPermissions ?? [] },
+    );
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
   @Patch(':id')
   updateRole(
-    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @Req() req: { schoolId: string; schoolRoles?: SchoolRole[]; schoolPermissions?: string[]; ip?: string; headers?: Record<string, string> },
     @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: UpdateCustomRoleDto,
   ) {
-    return this.customRolesService.updateRole(req.schoolId, id, dto, buildActor(user, req));
+    return this.customRolesService.updateRole(
+      req.schoolId,
+      id,
+      dto,
+      buildActor(user, req),
+      { schoolRoles: req.schoolRoles ?? [], schoolPermissions: req.schoolPermissions ?? [] },
+    );
   }
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
   @Delete(':id')
   deleteRole(
-    @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
+    @Req() req: { schoolId: string; schoolRoles?: SchoolRole[]; schoolPermissions?: string[]; ip?: string; headers?: Record<string, string> },
     @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
   ) {
-    return this.customRolesService.deleteRole(req.schoolId, id, buildActor(user, req));
+    return this.customRolesService.deleteRole(
+      req.schoolId,
+      id,
+      buildActor(user, req),
+      { schoolRoles: req.schoolRoles ?? [], schoolPermissions: req.schoolPermissions ?? [] },
+    );
   }
 }
