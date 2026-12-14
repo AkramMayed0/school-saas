@@ -10,6 +10,10 @@ import {
 import { CustomFieldsService } from '../src/core/custom-fields/custom-fields.service';
 import { AuditLogService } from '../src/core/audit-log/audit-log.service';
 import { sanitizeCsvCell, serializeCsv } from '../src/core/common/csv.util';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { RateLimitGuard } from '../src/core/guards/rate-limit.guard';
 import { Reflector } from '@nestjs/core';
 
@@ -345,4 +349,126 @@ test('RateLimitGuard: ignores spoofed X-Forwarded-For by default, strips query s
   assert.throws(() => guard.canActivate(makeCtx('10.0.0.1', '3.3.3.3', '/api/auth/login?a=3')));
 
   if (prevTrust !== undefined) process.env.TRUST_PROXY = prevTrust;
+});
+
+async function loadTestRunnerModule() {
+  const runnerPath = path.resolve(__dirname, '../../scripts/run-tests.mjs');
+  const dynamicImport = new Function('specifier', 'return import(specifier)') as (
+    s: string,
+  ) => Promise<any>;
+  return dynamicImport(pathToFileURL(runnerPath).href);
+}
+
+test('TestRunner: recursive discovery, spaces in paths, deterministic order, and unit/e2e selection', async () => {
+  const runner = await loadTestRunnerModule();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-disc-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'a', 'deep'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'z space'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'a', 'deep', 'small.unit.spec.js'), 'const { test } = require("node:test"); test("ok", () => {});\n');
+    fs.writeFileSync(path.join(tmp, 'unit.spec.js'), 'const { test } = require("node:test"); test("ok", () => {});\n');
+    fs.writeFileSync(path.join(tmp, 'z space', 'run.spec.js'), 'const { test } = require("node:test"); test("ok", () => {});\n');
+    fs.writeFileSync(path.join(tmp, 'ignored.js'), '// not a spec\n');
+
+    const first = runner.collectSpecFiles(tmp);
+    const second = runner.collectSpecFiles(tmp);
+    assert.deepEqual(first, second);
+    assert.equal(first.length, 3);
+    assert.ok(first.some((f: string) => f.includes('z space')));
+
+    const unitFiles = runner.selectFilesByMode(first, 'unit');
+    assert.equal(unitFiles.length, 2);
+    const e2eFiles = runner.selectFilesByMode(first, 'e2e');
+    assert.equal(e2eFiles.length, 1);
+    assert.ok(e2eFiles[0].endsWith('run.spec.js'));
+
+    const okOutcome = runner.runTestSuite({ mode: 'all', testRoot: tmp, quiet: true });
+    assert.equal(okOutcome.status, 0);
+    assert.equal(okOutcome.evaluation.totalGenuinePassed, 3);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TestRunner: rejects unknown mode, zero files, empty file, empty describe, skip-only, todo-only, mixed empty, and failing test', async () => {
+  const runner = await loadTestRunnerModule();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-neg-'));
+  try {
+    // 1. Zero files
+    const emptyDir = path.join(tmp, 'empty-dir');
+    fs.mkdirSync(emptyDir);
+    assert.equal(runner.runTestSuite({ mode: 'all', testRoot: emptyDir, quiet: true }).status, 1);
+
+    // 2. Unit-only dir with e2e mode
+    const unitOnlyDir = path.join(tmp, 'unit-only');
+    fs.mkdirSync(unitOnlyDir);
+    fs.writeFileSync(path.join(unitOnlyDir, 'unit.spec.js'), 'const { test } = require("node:test"); test("ok", () => {});\n');
+    assert.equal(runner.runTestSuite({ mode: 'e2e', testRoot: unitOnlyDir, quiet: true }).status, 1);
+
+    // 3. Unknown mode
+    assert.equal(runner.runTestSuite({ mode: 'bad', testRoot: unitOnlyDir, quiet: true }).status, 1);
+
+    // 4. Empty test file
+    const emptyFileDir = path.join(tmp, 'empty-file');
+    fs.mkdirSync(emptyFileDir);
+    fs.writeFileSync(path.join(emptyFileDir, 'empty.spec.js'), '// comment only\n');
+    assert.equal(runner.runTestSuite({ mode: 'all', testRoot: emptyFileDir, quiet: true }).status, 1);
+
+    // 5. Empty describe block
+    const emptyDescDir = path.join(tmp, 'empty-desc');
+    fs.mkdirSync(emptyDescDir);
+    fs.writeFileSync(path.join(emptyDescDir, 'desc.spec.js'), 'const { describe } = require("node:test"); describe("d", () => {});\n');
+    assert.equal(runner.runTestSuite({ mode: 'all', testRoot: emptyDescDir, quiet: true }).status, 1);
+
+    // 6. All skipped
+    const skipDir = path.join(tmp, 'skip-only');
+    fs.mkdirSync(skipDir);
+    fs.writeFileSync(path.join(skipDir, 'skip.spec.js'), 'const { test } = require("node:test"); test("s", { skip: true }, () => {});\n');
+    assert.equal(runner.runTestSuite({ mode: 'all', testRoot: skipDir, quiet: true }).status, 1);
+
+    // 7. All TODO
+    const todoDir = path.join(tmp, 'todo-only');
+    fs.mkdirSync(todoDir);
+    fs.writeFileSync(path.join(todoDir, 'todo.spec.js'), 'const { test } = require("node:test"); test("t", { todo: true }, () => {});\n');
+    assert.equal(runner.runTestSuite({ mode: 'all', testRoot: todoDir, quiet: true }).status, 1);
+
+    // 8. Passing file combined with empty file
+    const mixedDir = path.join(tmp, 'mixed');
+    fs.mkdirSync(mixedDir);
+    fs.writeFileSync(path.join(mixedDir, 'a-pass.spec.js'), 'const { test } = require("node:test"); test("ok", () => {});\n');
+    fs.writeFileSync(path.join(mixedDir, 'b-empty.spec.js'), '// empty\n');
+    assert.equal(runner.runTestSuite({ mode: 'all', testRoot: mixedDir, quiet: true }).status, 1);
+
+    // 9. Failing test
+    const failDir = path.join(tmp, 'fail');
+    fs.mkdirSync(failDir);
+    fs.writeFileSync(path.join(failDir, 'fail.spec.js'), 'const { test } = require("node:test"); const assert = require("node:assert/strict"); test("fail", () => { assert.equal(1, 2); });\n');
+    assert.equal(runner.runTestSuite({ mode: 'all', testRoot: failDir, quiet: true }).status, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TestRunner: reports signal on abnormal termination and ignores TEST_DIST_DIR bypass + cleans stale dist-test', async () => {
+  const runner = await loadTestRunnerModule();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-sig-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'ok.spec.js'), 'const { test } = require("node:test"); test("ok", () => {});\n');
+    const sigOutcome = runner.runTestSuite({
+      mode: 'all',
+      testRoot: tmp,
+      quiet: true,
+      spawnImpl: () => ({ status: null, signal: 'SIGTERM' }),
+    });
+    assert.equal(sigOutcome.status, 1);
+    assert.match(sigOutcome.error, /SIGTERM/);
+
+    // Verify CLI script never honors TEST_DIST_DIR and package test:build cleans dist-test
+    const runnerSrc = fs.readFileSync(path.resolve(__dirname, '../../scripts/run-tests.mjs'), 'utf8');
+    assert.equal(runnerSrc.includes('process.env.TEST_DIST_DIR'), false);
+    const pkgJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
+    assert.match(pkgJson.scripts['test:build'], /rmSync\('dist-test'/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
