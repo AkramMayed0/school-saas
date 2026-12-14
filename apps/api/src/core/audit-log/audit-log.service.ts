@@ -15,6 +15,7 @@ export interface AuditLogInput {
 }
 
 const SENSITIVE_META_KEYS = new Set([
+  'pass',
   'password',
   'passwordhash',
   'initialpassword',
@@ -38,7 +39,7 @@ const SENSITIVE_META_KEYS = new Set([
 ]);
 
 const SENSITIVE_KEY_PATTERN =
-  /pass|secret|token|credential|auth|api[_-]?key|private[_-]?key|access[_-]?key|phone|mobile|email|address|birth|ssn|national|iqama|medical|health|blood|allergy|diagnosis|salary|fee|bank|iban|card/i;
+  /pass(?:word|phrase|code|port)|secret|token|credential|auth|api[_-]?key|private[_-]?key|access[_-]?key|encryption[_-]?key|signing[_-]?key|master[_-]?key|pin|otp|jwt|bearer|cookie|session|salt|hash|signature|cert|phone|mobile|email|address|birth|ssn|national|iqama|medical|health|blood|allergy|diagnosis|salary|bank|iban|card/i;
 
 const RAW_VALUE_CONTAINERS = new Set([
   'customfields',
@@ -95,6 +96,9 @@ export class AuditLogService {
     val: unknown,
     extraSensitive: Set<string>,
   ): unknown {
+    if (val instanceof Date) {
+      return val.toISOString();
+    }
     if (Array.isArray(val)) {
       return val.map((item) => this.sanitizeValue(item, extraSensitive));
     }

@@ -125,49 +125,128 @@ export class CustomRolesService {
     };
   }
 
+  private requireActor(actor?: AuditActorContext): AuditActorContext {
+    if (!actor?.actorUserId) {
+      throw new BadRequestException('Audit actor context is required');
+    }
+    return actor;
+  }
+
+  private snapshotRole(role: {
+    id?: string;
+    key?: string | null;
+    nameAr: string;
+    nameEn: string;
+    description?: string | null;
+    color?: string | null;
+    parentRoleId?: string | null;
+    permissions: unknown;
+    isSystem?: boolean;
+    isActive: boolean;
+  }) {
+    return {
+      ...(role.id ? { id: role.id } : {}),
+      ...(role.key !== undefined ? { key: role.key } : {}),
+      nameAr: role.nameAr,
+      nameEn: role.nameEn,
+      description: role.description ?? null,
+      color: role.color ?? null,
+      parentRoleId: role.parentRoleId ?? null,
+      permissions: Array.isArray(role.permissions) ? role.permissions : [],
+      ...(role.isSystem !== undefined ? { isSystem: role.isSystem } : {}),
+      isActive: role.isActive,
+    };
+  }
+
   /**
    * Ensures default role templates (including Student Affairs, Secretary, Accountant)
    * exist for the given school, preserving parent-child hierarchy links.
    */
-  async ensureDefaultRoles(schoolId: string): Promise<void> {
-    const existingCount = await this.prisma.customRole.count({
-      where: { schoolId },
-    });
-    if (existingCount > 0) return;
-
-    const keyToId = new Map<string, string>();
-    for (const tpl of DEFAULT_ROLE_TEMPLATES) {
-      const created = await this.prisma.customRole.create({
-        data: {
-          schoolId,
-          key: tpl.key,
-          nameAr: tpl.nameAr,
-          nameEn: tpl.nameEn,
-          description: tpl.description,
-          color: tpl.color,
-          permissions: tpl.permissions,
-          isSystem: tpl.key === 'SCHOOL_ADMIN',
-          isActive: true,
-        },
+  async ensureDefaultRoles(
+    schoolId: string,
+    actor?: AuditActorContext,
+    txClient?: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+  ): Promise<boolean> {
+    let initialized = false;
+    const run = async (
+      tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+    ) => {
+      await tx.$executeRaw`SELECT id FROM School WHERE id = ${schoolId} FOR UPDATE`;
+      const existingCount = await tx.customRole.count({
+        where: { schoolId },
       });
-      keyToId.set(tpl.key, created.id);
-    }
+      if (existingCount > 0) return;
 
-    for (const tpl of DEFAULT_ROLE_TEMPLATES) {
-      if (!tpl.parentKey) continue;
-      const roleId = keyToId.get(tpl.key);
-      const parentId = keyToId.get(tpl.parentKey);
-      if (roleId && parentId) {
-        await this.prisma.customRole.update({
-          where: { id: roleId, schoolId },
-          data: { parentRoleId: parentId },
+      const verifiedActor = this.requireActor(actor);
+      const keyToId = new Map<string, string>();
+      const createdRoles: Array<ReturnType<CustomRolesService['snapshotRole']>> = [];
+      for (const tpl of DEFAULT_ROLE_TEMPLATES) {
+        const created = await tx.customRole.create({
+          data: {
+            schoolId,
+            key: tpl.key,
+            nameAr: tpl.nameAr,
+            nameEn: tpl.nameEn,
+            description: tpl.description,
+            color: tpl.color,
+            permissions: tpl.permissions,
+            isSystem: tpl.key === 'SCHOOL_ADMIN',
+            isActive: true,
+          },
         });
+        keyToId.set(tpl.key, created.id);
+        createdRoles.push(this.snapshotRole(created));
       }
+
+      for (const tpl of DEFAULT_ROLE_TEMPLATES) {
+        if (!tpl.parentKey) continue;
+        const roleId = keyToId.get(tpl.key);
+        const parentId = keyToId.get(tpl.parentKey);
+        if (roleId && parentId) {
+          await tx.customRole.update({
+            where: { id: roleId, schoolId },
+            data: { parentRoleId: parentId },
+          });
+          const entry = createdRoles.find((r) => r.id === roleId);
+          if (entry) entry.parentRoleId = parentId;
+        }
+      }
+
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action: 'DEFAULT_ROLES_INITIALIZED',
+          entityType: 'CustomRole',
+          metadata: {
+            count: createdRoles.length,
+            before: null,
+            after: createdRoles,
+          },
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
+        },
+        tx,
+      );
+      initialized = true;
+    };
+
+    if (txClient) {
+      await run(txClient);
+    } else {
+      await this.prisma.$transaction(run);
     }
+    return initialized;
+  }
+
+  async initializeDefaultRoles(schoolId: string, actor?: AuditActorContext) {
+    const verifiedActor = this.requireActor(actor);
+    const initialized = await this.ensureDefaultRoles(schoolId, verifiedActor);
+    const roles = await this.listRoles(schoolId);
+    return { initialized, count: roles.length, roles };
   }
 
   async listRoles(schoolId: string) {
-    await this.ensureDefaultRoles(schoolId);
     const [roles, legacyMemberships] = await Promise.all([
       this.prisma.customRole.findMany({
         where: { schoolId },
@@ -250,12 +329,13 @@ export class CustomRolesService {
     actor?: AuditActorContext,
     actorScope?: RoleActorScope,
   ) {
-    await this.ensureDefaultRoles(schoolId);
+    const verifiedActor = this.requireActor(actor);
     const parentRoleId = await this.validateParentRole(schoolId, dto.parentRoleId);
     this.assertCanDelegatePermissions(dto.permissions, actorScope);
     const permissions = sanitizePermissions(dto.permissions);
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await this.ensureDefaultRoles(schoolId, verifiedActor, tx);
       const row = await tx.customRole.create({
         data: {
           schoolId,
@@ -273,31 +353,22 @@ export class CustomRolesService {
         },
       });
 
-      if (actor) {
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action: 'CUSTOM_ROLE_CREATED',
-            entityType: 'CustomRole',
-            entityId: row.id,
-            metadata: {
-              before: null,
-              after: {
-                id: row.id,
-                nameAr: row.nameAr,
-                nameEn: row.nameEn,
-                parentRoleId: row.parentRoleId,
-                permissions,
-                isActive: row.isActive,
-              },
-            },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action: 'CUSTOM_ROLE_CREATED',
+          entityType: 'CustomRole',
+          entityId: row.id,
+          metadata: {
+            before: null,
+            after: this.snapshotRole(row),
           },
-          tx,
-        );
-      }
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
+        },
+        tx,
+      );
 
       return row;
     });
@@ -316,6 +387,7 @@ export class CustomRolesService {
     actor?: AuditActorContext,
     actorScope?: RoleActorScope,
   ) {
+    const verifiedActor = this.requireActor(actor);
     const existing = await this.prisma.customRole.findFirst({
       where: { id: roleId, schoolId },
     });
@@ -387,36 +459,22 @@ export class CustomRolesService {
         },
       });
 
-      if (actor) {
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action: 'CUSTOM_ROLE_UPDATED',
-            entityType: 'CustomRole',
-            entityId: row.id,
-            metadata: {
-              before: {
-                nameAr: existing.nameAr,
-                nameEn: existing.nameEn,
-                parentRoleId: existing.parentRoleId,
-                permissions: existing.permissions,
-                isActive: existing.isActive,
-              },
-              after: {
-                nameAr: row.nameAr,
-                nameEn: row.nameEn,
-                parentRoleId: row.parentRoleId,
-                permissions,
-                isActive: row.isActive,
-              },
-            },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action: 'CUSTOM_ROLE_UPDATED',
+          entityType: 'CustomRole',
+          entityId: row.id,
+          metadata: {
+            before: this.snapshotRole(existing),
+            after: this.snapshotRole(row),
           },
-          tx,
-        );
-      }
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
+        },
+        tx,
+      );
 
       return row;
     });
@@ -434,6 +492,7 @@ export class CustomRolesService {
     actor?: AuditActorContext,
     actorScope?: RoleActorScope,
   ) {
+    const verifiedActor = this.requireActor(actor);
     const existing = await this.prisma.customRole.findFirst({
       where: { id: roleId, schoolId },
       include: { _count: { select: { memberships: true } } },
@@ -454,28 +513,22 @@ export class CustomRolesService {
     await this.prisma.$transaction(async (tx) => {
       await tx.customRole.delete({ where: { id: roleId, schoolId } });
 
-      if (actor) {
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action: 'CUSTOM_ROLE_DELETED',
-            entityType: 'CustomRole',
-            entityId: roleId,
-            metadata: {
-              before: {
-                nameAr: existing.nameAr,
-                nameEn: existing.nameEn,
-                permissions: existing.permissions,
-              },
-              after: null,
-            },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action: 'CUSTOM_ROLE_DELETED',
+          entityType: 'CustomRole',
+          entityId: roleId,
+          metadata: {
+            before: this.snapshotRole(existing),
+            after: null,
           },
-          tx,
-        );
-      }
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
+        },
+        tx,
+      );
     });
     return { deleted: true, id: roleId };
   }

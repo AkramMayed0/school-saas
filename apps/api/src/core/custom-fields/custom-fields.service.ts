@@ -245,6 +245,35 @@ export class CustomFieldsService {
     private readonly auditLog: AuditLogService,
   ) {}
 
+  private requireActor(actor?: AuditActorContext): AuditActorContext {
+    if (!actor?.actorUserId) {
+      throw new BadRequestException('Audit actor context is required');
+    }
+    return actor;
+  }
+
+  private snapshotField(def: CustomFieldDefinition) {
+    return {
+      id: def.id,
+      entityType: def.entityType,
+      key: def.key,
+      labelAr: def.labelAr,
+      labelEn: def.labelEn,
+      placeholder: def.placeholder,
+      helpText: def.helpText,
+      fieldType: def.fieldType,
+      optionsJson: def.optionsJson,
+      validationRules: def.validationRules,
+      isRequired: def.isRequired,
+      showInTable: def.showInTable,
+      showInExport: def.showInExport,
+      visibility: def.visibility,
+      section: def.section,
+      sortOrder: def.sortOrder,
+      isActive: def.isActive,
+    };
+  }
+
   private assertSupportedEntity(entityType: CustomFieldEntity): void {
     if (!SUPPORTED_PHASE1_ENTITIES.has(entityType)) {
       throw new BadRequestException(
@@ -315,6 +344,7 @@ export class CustomFieldsService {
     dto: CreateCustomFieldDto,
     actor?: AuditActorContext,
   ) {
+    const verifiedActor = this.requireActor(actor);
     this.assertSupportedEntity(dto.entityType);
 
     const activeCount = await this.prisma.customFieldDefinition.count({
@@ -419,36 +449,24 @@ export class CustomFieldsService {
             });
           }
 
-          if (actor) {
-            await this.auditLog.log(
-              {
-                schoolId,
-                actorUserId: actor.actorUserId,
-                action: 'CUSTOM_FIELD_CREATED',
-                entityType: 'CustomFieldDefinition',
-                entityId: row.id,
-                metadata: {
-                  targetEntity: row.entityType,
-                  key: row.key,
-                  before: null,
-                  after: {
-                    id: row.id,
-                    key: row.key,
-                    labelAr: row.labelAr,
-                    fieldType: row.fieldType,
-                    visibility: row.visibility,
-                    isRequired: row.isRequired,
-                    showInTable: row.showInTable,
-                    showInExport: row.showInExport,
-                    isActive: row.isActive,
-                  },
-                },
-                ipAddress: actor.ipAddress,
-                userAgent: actor.userAgent,
+          await this.auditLog.log(
+            {
+              schoolId,
+              actorUserId: verifiedActor.actorUserId,
+              action: 'CUSTOM_FIELD_CREATED',
+              entityType: 'CustomFieldDefinition',
+              entityId: row.id,
+              metadata: {
+                targetEntity: row.entityType,
+                key: row.key,
+                before: null,
+                after: this.snapshotField(row),
               },
-              tx,
-            );
-          }
+              ipAddress: verifiedActor.ipAddress,
+              userAgent: verifiedActor.userAgent,
+            },
+            tx,
+          );
 
           return row;
         },
@@ -482,6 +500,7 @@ export class CustomFieldsService {
     dto: UpdateCustomFieldDto,
     actor?: AuditActorContext,
   ) {
+    const verifiedActor = this.requireActor(actor);
     const existing = await this.prisma.customFieldDefinition.findFirst({
       where: { id, schoolId },
     });
@@ -579,50 +598,32 @@ export class CustomFieldsService {
         },
       });
 
-      if (actor) {
-        const action =
-          dto.isActive !== undefined && dto.isActive !== existing.isActive
-            ? dto.isActive
-              ? 'CUSTOM_FIELD_RESTORED'
-              : 'CUSTOM_FIELD_ARCHIVED'
-            : dto.visibility !== undefined && dto.visibility !== existing.visibility
-              ? 'CUSTOM_FIELD_VISIBILITY_CHANGED'
-              : 'CUSTOM_FIELD_UPDATED';
+      const action =
+        dto.isActive !== undefined && dto.isActive !== existing.isActive
+          ? dto.isActive
+            ? 'CUSTOM_FIELD_RESTORED'
+            : 'CUSTOM_FIELD_ARCHIVED'
+          : dto.visibility !== undefined && dto.visibility !== existing.visibility
+            ? 'CUSTOM_FIELD_VISIBILITY_CHANGED'
+            : 'CUSTOM_FIELD_UPDATED';
 
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action,
-            entityType: 'CustomFieldDefinition',
-            entityId: updated.id,
-            metadata: {
-              key: updated.key,
-              before: {
-                labelAr: existing.labelAr,
-                fieldType: existing.fieldType,
-                visibility: existing.visibility,
-                isRequired: existing.isRequired,
-                showInTable: existing.showInTable,
-                showInExport: existing.showInExport,
-                isActive: existing.isActive,
-              },
-              after: {
-                labelAr: updated.labelAr,
-                fieldType: updated.fieldType,
-                visibility: updated.visibility,
-                isRequired: updated.isRequired,
-                showInTable: updated.showInTable,
-                showInExport: updated.showInExport,
-                isActive: updated.isActive,
-              },
-            },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action,
+          entityType: 'CustomFieldDefinition',
+          entityId: updated.id,
+          metadata: {
+            key: updated.key,
+            before: this.snapshotField(existing),
+            after: this.snapshotField(updated),
           },
-          tx,
-        );
-      }
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
+        },
+        tx,
+      );
 
       return updated;
     });
@@ -633,6 +634,7 @@ export class CustomFieldsService {
     id: string,
     actor?: AuditActorContext,
   ) {
+    const verifiedActor = this.requireActor(actor);
     const existing = await this.prisma.customFieldDefinition.findFirst({
       where: { id, schoolId },
     });
@@ -647,26 +649,24 @@ export class CustomFieldsService {
         data: { isActive: false },
       });
 
-      if (actor) {
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action: 'CUSTOM_FIELD_ARCHIVED',
-            entityType: 'CustomFieldDefinition',
-            entityId: row.id,
-            metadata: {
-              key: row.key,
-              targetEntity: row.entityType,
-              before: { isActive: existing.isActive },
-              after: { isActive: row.isActive },
-            },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action: 'CUSTOM_FIELD_ARCHIVED',
+          entityType: 'CustomFieldDefinition',
+          entityId: row.id,
+          metadata: {
+            key: row.key,
+            targetEntity: row.entityType,
+            before: this.snapshotField(existing),
+            after: this.snapshotField(row),
           },
-          tx,
-        );
-      }
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
+        },
+        tx,
+      );
 
       return row;
     });
@@ -679,6 +679,7 @@ export class CustomFieldsService {
     dto: ReorderCustomFieldsDto,
     actor?: AuditActorContext,
   ) {
+    const verifiedActor = this.requireActor(actor);
     this.assertSupportedEntity(dto.entityType);
     const sections = dto.sections;
     if (sections && (
@@ -691,7 +692,8 @@ export class CustomFieldsService {
 
     const defs = await this.prisma.customFieldDefinition.findMany({
       where: { schoolId, entityType: dto.entityType, ...(sections && { isActive: true }) },
-      select: { id: true },
+      select: { id: true, sortOrder: true, section: true },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
     const allowedIds = new Set(defs.map((d) => d.id));
     const filtered = dto.orderedIds.filter((id) => allowedIds.has(id));
@@ -710,24 +712,27 @@ export class CustomFieldsService {
         });
       }
 
-      if (actor) {
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action: 'CUSTOM_FIELDS_REORDERED',
-            entityType: 'CustomFieldDefinition',
-            metadata: {
-              targetEntity: dto.entityType,
-              count: filtered.length,
-              after: { orderedIds: filtered },
-            },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action: 'CUSTOM_FIELDS_REORDERED',
+          entityType: 'CustomFieldDefinition',
+          metadata: {
+            targetEntity: dto.entityType,
+            count: filtered.length,
+            before: defs,
+            after: filtered.map((id, idx) => ({
+              id,
+              sortOrder: idx,
+              ...(sections ? { section: sections[idx].trim() } : {}),
+            })),
           },
-          tx,
-        );
-      }
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
+        },
+        tx,
+      );
     });
 
     return { updatedCount: filtered.length };
@@ -787,28 +792,27 @@ export class CustomFieldsService {
         });
       }
 
-      if (actor) {
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action: 'CORE_FIELD_OVERRIDES_UPDATED',
-            entityType: 'SchoolFieldOverride',
-            metadata: {
-              targetEntity: dto.entityType,
-              before: previousOverrides,
-              after: dto.overrides.map((o) => ({
-                fieldKey: o.fieldKey.trim(),
-                isVisible: o.isVisible,
-                isRequired: o.isRequired,
-              })),
-            },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: this.requireActor(actor).actorUserId,
+          action: 'CORE_FIELD_OVERRIDES_UPDATED',
+          entityType: 'SchoolFieldOverride',
+          metadata: {
+            targetEntity: dto.entityType,
+            before: previousOverrides,
+            after: dto.overrides.map((o) => ({
+              fieldKey: o.fieldKey.trim(),
+              isVisible: o.isVisible,
+              isRequired: o.isRequired,
+              labelAr: o.labelAr?.trim() || null,
+            })),
           },
-          tx,
-        );
-      }
+          ipAddress: actor?.ipAddress ?? null,
+          userAgent: actor?.userAgent ?? null,
+        },
+        tx,
+      );
     });
 
     return this.prisma.schoolFieldOverride.findMany({
@@ -821,6 +825,7 @@ export class CustomFieldsService {
     dto: ApplyPresetDto,
     actor?: AuditActorContext,
   ) {
+    const verifiedActor = this.requireActor(actor);
     this.assertSupportedEntity(dto.entityType);
 
     const preset = STUDENT_PRESETS[dto.presetKey];
@@ -871,26 +876,24 @@ export class CustomFieldsService {
           throw err;
         }
       }
-      if (actor) {
-        await this.auditLog.log(
-          {
-            schoolId,
-            actorUserId: actor.actorUserId,
-            action: 'CUSTOM_FIELD_PRESET_APPLIED',
-            entityType: 'CustomFieldDefinition',
-            metadata: {
-              targetEntity: dto.entityType,
-              presetKey: dto.presetKey,
-              createdCount: inserted.length,
-              before: null,
-              after: inserted.map((r) => ({ id: r.id, key: r.key })),
-            },
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action: 'CUSTOM_FIELD_PRESET_APPLIED',
+          entityType: 'CustomFieldDefinition',
+          metadata: {
+            targetEntity: dto.entityType,
+            presetKey: dto.presetKey,
+            createdCount: inserted.length,
+            before: null,
+            after: inserted.map((r) => this.snapshotField(r)),
           },
-          tx,
-        );
-      }
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
+        },
+        tx,
+      );
       return inserted;
     });
 
@@ -1475,13 +1478,16 @@ export class CustomFieldsService {
     schoolId: string,
     actor?: AuditActorContext,
   ) {
-    const defs = await this.prisma.customFieldDefinition.findMany({
-      where: {
-        schoolId,
-        entityType: CustomFieldEntity.STUDENT,
-        fieldType: { in: [CustomFieldType.SELECT, CustomFieldType.MULTI_SELECT] },
-      },
-    });
+    const verifiedActor = this.requireActor(actor);
+
+    return this.prisma.$transaction(async (tx) => {
+      const defs = await tx.customFieldDefinition.findMany({
+        where: {
+          schoolId,
+          entityType: CustomFieldEntity.STUDENT,
+          fieldType: { in: [CustomFieldType.SELECT, CustomFieldType.MULTI_SELECT] },
+        },
+      });
 
     let migratedDefinitions = 0;
     let migratedStudents = 0;
@@ -1520,7 +1526,7 @@ export class CustomFieldsService {
           }];
         });
         structured = [...existing, ...legacy];
-        const result = await this.prisma.customFieldDefinition.updateMany({
+        const result = await tx.customFieldDefinition.updateMany({
           where: { id: def.id, schoolId, updatedAt: def.updatedAt },
           data: { optionsJson: structured as unknown as Prisma.InputJsonValue },
         });
@@ -1550,7 +1556,7 @@ export class CustomFieldsService {
 
     if (defs.length > 0) {
       const defByKey = new Map(defs.map((d) => [d.key, d]));
-      const students = await this.prisma.studentProfile.findMany({
+      const students = await tx.studentProfile.findMany({
         where: { schoolId },
         select: { id: true, customFields: true, version: true },
       });
@@ -1633,7 +1639,7 @@ export class CustomFieldsService {
         }
 
         if (changed) {
-          const result = await this.prisma.studentProfile.updateMany({
+          const result = await tx.studentProfile.updateMany({
             where: { id: stu.id, schoolId, version: stu.version },
             data: { customFields: cf as Prisma.InputJsonValue, version: { increment: 1 } },
           });
@@ -1643,35 +1649,40 @@ export class CustomFieldsService {
       }
     }
 
-    if (actor) {
-      await this.auditLog.log({
-        schoolId,
-        actorUserId: actor.actorUserId,
-        action: 'CUSTOM_FIELD_OPTIONS_MIGRATED',
-        entityType: 'CustomFieldDefinition',
-        metadata: {
-          migratedDefinitions,
-          migratedStudents,
-          concurrentDefinitions,
-          concurrentStudents,
-          ambiguousCount: ambiguousValues.length,
-          orphanedCount: orphanedValues.length,
-          invalidCount: invalidValues.length,
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: verifiedActor.actorUserId,
+          action: 'CUSTOM_FIELD_OPTIONS_MIGRATED',
+          entityType: 'CustomFieldDefinition',
+          metadata: {
+            before: { definitionCount: defs.length },
+            after: {
+              migratedDefinitions,
+              migratedStudents,
+              concurrentDefinitions,
+              concurrentStudents,
+              ambiguousCount: ambiguousValues.length,
+              orphanedCount: orphanedValues.length,
+              invalidCount: invalidValues.length,
+            },
+          },
+          ipAddress: verifiedActor.ipAddress,
+          userAgent: verifiedActor.userAgent,
         },
-        ipAddress: actor.ipAddress,
-        userAgent: actor.userAgent,
-      });
-    }
+        tx,
+      );
 
-    return {
-      migratedDefinitions,
-      migratedStudents,
-      concurrentDefinitions,
-      concurrentStudents,
-      ambiguousValues,
-      orphanedValues,
-      invalidValues,
-    };
+      return {
+        migratedDefinitions,
+        migratedStudents,
+        concurrentDefinitions,
+        concurrentStudents,
+        ambiguousValues,
+        orphanedValues,
+        invalidValues,
+      };
+    });
   }
 
   /**
