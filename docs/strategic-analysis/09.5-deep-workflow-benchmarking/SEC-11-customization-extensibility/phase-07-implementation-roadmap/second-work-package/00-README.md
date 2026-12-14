@@ -17,7 +17,7 @@
 | **`TSK-11-005D`** *(Index)* | `TBD` | Cross-Sector Authorization Remediation (Split Overview) | `GAP-004`, `OD-03` | **`Blocked` (`Split into D-1/2/3`)** |
 | **`TSK-11-005D-1`** | `TBD` | Staff Privilege Escalation & Sensitive Student Data | `GAP-004`, `OD-03` | **`Blocked`** |
 | **`TSK-11-005D-2`** | `TBD` | Communication, Groups, Homework & Attendance AuthZ | `GAP-004`, `OD-03` | **`Blocked`** |
-| **`TSK-11-005D-3`** | `TBD` | Finance, Transport, AuditLog & Remaining Admin AuthZ | `GAP-004`, `OD-03` | **`Blocked`** |
+| **`TSK-11-005D-3`** | `TBD` | Finance, Transport, AuditLog & Remaining Admin AuthZ (`38` routes) | `GAP-004`, `OD-03` | **`Blocked`** |
 
 ---
 
@@ -29,10 +29,10 @@
 4. [TSK-11-005A.md](TSK-11-005A.md) — المواصفة المنقحة للمهمة `#27` (استخدام `tokenVersion`، دلالات `logout`، وسياق `WebSocket` للمؤسسات المتعددة).
 5. [TSK-11-005B.md](TSK-11-005B.md) — المواصفة المنقحة للمهمة `#28` (تحقق `DTOs` وحراس النطاق، دون توسيع صامت).
 6. [TSK-11-005C.md](TSK-11-005C.md) — المواصفة المنقحة للمهمة `#29` (`In-Memory` في `R0`، تفضيل `NestJS Throttler` مع تحليل التوافق، وحماية الترويسات).
-7. [TSK-11-005D.md](TSK-11-005D.md) — فهرس تقسيم معالجة التفويض عبر القطاعات (`96` مساراً بلا تداخل).
+7. [TSK-11-005D.md](TSK-11-005D.md) — فهرس تقسيم معالجة التفويض عبر القطاعات (`95` مساراً بلا تداخل).
    - [TSK-11-005D-1.md](TSK-11-005D-1.md) — منع تصعيد صلاحيات الموظفين وحماية بيانات الطلاب الحساسة.
    - [TSK-11-005D-2.md](TSK-11-005D-2.md) — تفويض التواصل والمجموعات والواجبات والحضور (`49` مساراً).
-   - [TSK-11-005D-3.md](TSK-11-005D-3.md) — تفويض المالية والنقل والتدقيق والإدارة الأكاديمية المتبقية (`39` مساراً).
+   - [TSK-11-005D-3.md](TSK-11-005D-3.md) — تفويض المالية والنقل والتدقيق والإدارة الأكاديمية المتبقية (`38` مساراً).
 8. [TSK-11-006.md](TSK-11-006.md) — المواصفات التنفيذية لتجارب التحقق المعمارية (`PoC-01`, `PoC-02`, `PoC-03`).
 9. [04-master-acceptance-and-test-matrix.md](./04-master-acceptance-and-test-matrix.md) — مصفوفة القبول والاختبارات الشاملة وبوابات `CI` الكاملة.
 10. [05-owner-decisions-and-open-questions.md](./05-owner-decisions-and-open-questions.md) — حالة القرارات المفتوحة وطلبات النطاق المعلقة بعد اعتماد `OD-01..05`.
