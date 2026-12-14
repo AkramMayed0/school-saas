@@ -328,7 +328,18 @@ export class CustomRolesService {
         throw new BadRequestException('لا يمكن تعطيل الدور الأساسي للنظام');
       }
       if (dto.permissions !== undefined) {
-        throw new ForbiddenException('لا يمكن تعديل صلاحيات الدور الأساسي للنظام');
+        const existingPerms = Array.isArray(existing.permissions)
+          ? (existing.permissions as string[])
+          : [];
+        const existingSet = new Set(existingPerms);
+        const incomingSet = new Set(dto.permissions);
+        const permissionsChanged =
+          dto.permissions.length !== existingPerms.length ||
+          existingSet.size !== incomingSet.size ||
+          dto.permissions.some((p) => !existingSet.has(p));
+        if (permissionsChanged) {
+          throw new ForbiddenException('لا يمكن تعديل صلاحيات الدور الأساسي للنظام');
+        }
       }
       if (dto.parentRoleId !== undefined && dto.parentRoleId !== existing.parentRoleId) {
         throw new BadRequestException('لا يمكن تغيير موقع الدور الأساسي في الشجرة');

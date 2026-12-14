@@ -409,13 +409,44 @@ test('6. Privilege escalation & unauthorized permission delegation are blocked (
   assert.equal(deleteHigherRole.status, 403);
 });
 
-test('7. Protected system role metadata (permissions, name, parentRoleId) cannot be modified', async () => {
+test('7. Protected system role metadata (permissions, name, parentRoleId) cannot be modified, while UI save with unchanged fields succeeds', async () => {
+  // Real RolesTreePanel save payload: sends unchanged nameAr, nameEn, color, parentRoleId, permissions + updated description
+  const sysBefore = await prisma.customRole.findUnique({
+    where: { id: fx.schoolASystemAdminRoleId },
+  });
+  assert.ok(sysBefore);
+
+  const uiSaveRes = await http(
+    'PATCH',
+    `/api/roles/${fx.schoolASystemAdminRoleId}`,
+    fx.adminAToken,
+    fx.schoolAId,
+    {
+      nameAr: sysBefore.nameAr,
+      nameEn: sysBefore.nameEn,
+      description: 'وصف محدث من واجهة الشجرة',
+      color: sysBefore.color,
+      parentRoleId: sysBefore.parentRoleId ?? null,
+      permissions: sysBefore.permissions,
+    },
+  );
+  assert.equal(uiSaveRes.status, 200);
+  assert.equal(uiSaveRes.body.description, 'وصف محدث من واجهة الشجرة');
+
+  // Changing even one permission in the same UI payload must still be rejected (403)
   const modPerms = await http(
     'PATCH',
     `/api/roles/${fx.schoolASystemAdminRoleId}`,
     fx.adminAToken,
     fx.schoolAId,
-    { permissions: ['students.view'] },
+    {
+      nameAr: sysBefore.nameAr,
+      nameEn: sysBefore.nameEn,
+      description: 'محاولة تغيير الصلاحيات',
+      color: sysBefore.color,
+      parentRoleId: sysBefore.parentRoleId ?? null,
+      permissions: ['students.view'],
+    },
   );
   assert.equal(modPerms.status, 403);
 
