@@ -1,6 +1,7 @@
 # 07 — سجل المهام الهندسي الشامل (`Master Engineering Backlog`)
 
-> **الإحصاء الفعلي:** **`7` Releases | `12` Epics | `20` Features | `34` Tasks** (`TSK-11-001` .. `TSK-11-032` بما فيها تقسيم `005A/B/C`).
+> **الإحصاء الفعلي:** **`7` Releases | `12` Epics | `20` Features | `37` Tasks** (`TSK-11-001` .. `TSK-11-032` بما فيها تقسيم `005A/B/C` و`005D-1/2/3`).
+> **ملاحظة التقدير:** تقديرات الجهد (`PD`) لمهام الحزمة الثانية مبدئية (`Provisional`) للعمل المدعوم بالذكاء الاصطناعي وتُتبع أوقاتها الفعلية عند التنفيذ.
 > **قاعدة الجاهزية الصارمة:** لا تُصنّف أي مهمة `Ready` إذا كانت تعتمد على قرار (`DEC/ADR`) أو `PoC` أو عقد غير محسوم.
 
 ## 1. جدول الملاحم والميزات (`12 Epics → 20 Features`)
@@ -22,10 +23,13 @@
 | `TSK-11-002` | تجهيز المعايير الدنيا، `PR Template`، ومسودة `AGENTS.md` لاعتماد أكرم | `R0` | `EP-01/FT-01` | `NFR-11-08` | — | `.github/`, `Docs` | مراجعة أكرم | `1–2` / `Low` / `Low` | **`Ready`** |
 | `TSK-11-003` | إغلاق `GAP-004` بمسارات التخصيص والأدوار (`custom-fields` و`custom-roles`) | `R0` | `EP-02/FT-02` | `FR-11-15`, `GAP-004` | — | `custom-fields/`, `roles/`, `Tests` | `AC-11-15, 24` (`Security`) | `2–4` / `Med` / `High` | **`Ready`** |
 | `TSK-11-004` | إغلاق `GAP-006` بالتخصيص والسياسات: `AuditLog` + `Redaction` المتداخل | `R0` | `EP-02/FT-02` | `NFR-11-04`, `GAP-006` | `003` عند الدمج | `audit-log/`, `custom-fields/`, `roles/` | `AC-11-26` (`Audit`) | `2–4` / `Med` / `Med` | **`Ready`** |
-| `TSK-11-005A` | إغلاق `GAP-007`: تحقق الجلسات، `tokenVersion`، وسياق المؤسسة (`Auth/WS`) | `R0` | `EP-02/FT-03` | `NFR-11-01`, `GAP-007` | `TSK-11-001` | `Auth`, `Guards`, `WS` | `AC-11-40` (`Security`) | `2–3` / `Med` / `High` | `Backlog` |
-| `TSK-11-005B` | إغلاق `GAP-027`: `ValidationPipe(whitelist)` وحراس النطاق في `REST APIs` | `R0` | `EP-02/FT-03` | `NFR-11-01`, `GAP-027` | `TSK-11-001` | `DTOs`, `Controllers` | `AC-11-23` (`API Sec`) | `2–3` / `Med` / `High` | `Backlog` |
-| `TSK-11-005C` | معالجة `GAP-001`: `Rate Limiting` (`ThrottlerGuard`) قبل النشر التجريبي المفتوح | `R0` | `EP-02/FT-03` | `GAP-001` | `TSK-11-001` | `Throttler`, `Auth/API` | `429` Load Test | `1–2` / `Low` / `Med` | `Backlog` |
-| `TSK-11-006` | تنفيذ حزمة `PoC-01`, `PoC-02`, `PoC-03` (`Blocking PoCs` — بموافقة `PoC` فقط) | `R0` | `EP-03/FT-04` | `ADR-11-01/08` | `TSK-11-001` | `PoC Branch` | عتبات `04-poc` | `4–6` / `High` / `High` | `Needs Decision` |
+| `TSK-11-005A` | إغلاق `GAP-007`: تحقق الجلسات، `tokenVersion`، وسياق المؤسسة (`Auth/WS`) | `R0` | `EP-02/FT-03` | `NFR-11-01`, `GAP-007`, `OD-01/02` | `TSK-11-001` *(دمج بعد `003/004`)* | `Auth`, `Guards`, `WS` | `AC-005A-01..05` | `2–3` *(مبدئي)* / `Med` / `High` | `Blocked` |
+| `TSK-11-005B` | إغلاق `GAP-027`: `ValidationPipe(whitelist)` وحراس النطاق في `REST APIs` | `R0` | `EP-02/FT-03` | `NFR-11-01`, `GAP-027`, `OD-03` | `TSK-11-001, 003` *(دمج بعد `005A`)* | `DTOs`, `Guards` | `AC-005B-01..04` | `2–3` *(مبدئي)* / `Med` / `High` | `Blocked` |
+| `TSK-11-005C` | معالجة `GAP-001`: `Rate Limiting` (`In-Memory` / `Throttler` / `429`) | `R0` | `EP-02/FT-03` | `GAP-001`, `OD-04` | `TSK-11-001` *(دمج بعد `005B`)* | `RateLimit`, `Auth/API` | `AC-005C-01..04` | `1–2` *(مبدئي)* / `Low` / `Med` | `Blocked` |
+| `TSK-11-005D-1` | منع تصعيد صلاحيات الموظفين وحماية بيانات الطلاب الحساسة (`GAP-004` ج1) | `R0` | `EP-02/FT-03` | `GAP-004`, `OD-03` | `TSK-11-001, 003, 005B` | `school-admin/` | `AC-005D1-01..04` | `1–1.5` *(مبدئي)* / `Med` / `High` | `Blocked` |
+| `TSK-11-005D-2` | تفويض التواصل والمجموعات والواجبات والحضور (`49` مساراً — `GAP-004` ج2) | `R0` | `EP-02/FT-03` | `GAP-004`, `OD-03` | `TSK-11-001, 003, 005B` | `comm/groups/hw/att` | `AC-005D2-01..04` | `1.5–2` *(مبدئي)* / `Med` / `Med` | `Blocked` |
+| `TSK-11-005D-3` | تفويض المالية والنقل والتدقيق والإدارة الأكاديمية المتبقية (`39` مساراً — `GAP-004` ج3) | `R0` | `EP-02/FT-03` | `GAP-004`, `OD-03` | `TSK-11-001, 003, 005B` *(دمج بعد `005D-1`)* | `fin/trans/audit/admin` | `AC-005D3-01..03` | `1.5–2` *(مبدئي)* / `Med` / `Med` | `Blocked` |
+| `TSK-11-006` | تنفيذ حزمة `PoC-01`, `PoC-02`, `PoC-03` (`Blocking PoCs` — فرع معزول) | `R0` | `EP-03/FT-04` | `ADR-11-01/08`, `OD-05` | `TSK-11-001` | `PoC Branch` | `AC-006-01..04` | `4–6` *(مبدئي)* / `High` / `High` | `Blocked` |
 | `TSK-11-007` | بناء عقد `SectorManifest` و`Explicit Registry` وفحص `DAG` | `R1` | `EP-04/FT-05` | `FR-11-01, 03, 24`, `DEC-11-01` | `TSK-11-006` | `Shared`, `Backend`, `Tests` | `AC-11-01, 03` (`Unit/CI`) | `3–5` / `Med` / `Med` | `Needs PoC` |
 | `TSK-11-008` | تسجيل صلاحيات القطاعات بوضع `Deny-by-default` مع `SEC-02` | `R1` | `EP-04/FT-05` | `FR-11-02`, `DEC-11-04` | `TSK-11-003, 007` | `Backend`, `Auth`, `Tests` | `AC-11-02` (`Security`) | `2–3` / `Med` / `High` | `Needs Decision` |
 | `TSK-11-009` | تحديث `SchoolModule` للحد الأدنى (`Enabled/Disabled/ArchivedAccess`) + `OrgContext` | `R1` | `EP-04/FT-06` | `FR-11-04, 23`, `DEC-11-09` | `TSK-11-007` | `DB`, `Backend`, `Guards` | `AC-11-04, 33` (`E2E`) | `4–6` / `High` / `High` | `Needs Decision` |
