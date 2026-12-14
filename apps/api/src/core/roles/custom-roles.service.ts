@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -65,12 +66,56 @@ export function resolveEffectivePermissions(
   return Array.from(effective);
 }
 
+export interface RoleActorScope {
+  schoolRoles: SchoolRole[];
+  schoolPermissions: string[];
+}
+
 @Injectable()
 export class CustomRolesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLog: AuditLogService,
   ) {}
+
+  private isFullRoleAdmin(scope?: RoleActorScope): boolean {
+    if (!scope) return true;
+    return (
+      scope.schoolRoles.includes(SchoolRole.SCHOOL_ADMIN) ||
+      scope.schoolRoles.includes(SchoolRole.VICE_PRINCIPAL)
+    );
+  }
+
+  private assertCanDelegatePermissions(
+    permissions: string[],
+    scope?: RoleActorScope,
+  ): void {
+    if (!scope || this.isFullRoleAdmin(scope)) return;
+    const held = new Set(scope.schoolPermissions);
+    const unauthorized = permissions.filter((p) => !held.has(p));
+    if (unauthorized.length > 0) {
+      throw new ForbiddenException(
+        `لا يمكنك تفويض صلاحيات لا تملكها: ${unauthorized.join(', ')}`,
+      );
+    }
+  }
+
+  private assertCanManageTargetRole(
+    existingPermissions: unknown,
+    scope?: RoleActorScope,
+  ): void {
+    if (!scope || this.isFullRoleAdmin(scope)) return;
+    const held = new Set(scope.schoolPermissions);
+    const targetPerms = Array.isArray(existingPermissions)
+      ? (existingPermissions as string[])
+      : [];
+    const outOfScope = targetPerms.filter((p) => !held.has(p));
+    if (outOfScope.length > 0) {
+      throw new ForbiddenException(
+        'لا يمكنك تعديل أو حذف دور يمتلك صلاحيات أعلى من صلاحياتك',
+      );
+    }
+  }
 
   getCatalog() {
     return {
@@ -203,9 +248,11 @@ export class CustomRolesService {
     schoolId: string,
     dto: CreateCustomRoleDto,
     actor?: AuditActorContext,
+    actorScope?: RoleActorScope,
   ) {
     await this.ensureDefaultRoles(schoolId);
     const parentRoleId = await this.validateParentRole(schoolId, dto.parentRoleId);
+    this.assertCanDelegatePermissions(dto.permissions, actorScope);
     const permissions = sanitizePermissions(dto.permissions);
 
     const created = await this.prisma.$transaction(async (tx) => {
@@ -267,6 +314,7 @@ export class CustomRolesService {
     roleId: string,
     dto: UpdateCustomRoleDto,
     actor?: AuditActorContext,
+    actorScope?: RoleActorScope,
   ) {
     const existing = await this.prisma.customRole.findFirst({
       where: { id: roleId, schoolId },
@@ -275,23 +323,48 @@ export class CustomRolesService {
       throw new NotFoundException('الدور غير موجود');
     }
 
-    if (
-      (existing.isSystem || existing.key === 'SCHOOL_ADMIN') &&
-      dto.isActive === false
-    ) {
-      throw new BadRequestException('لا يمكن تعطيل الدور الأساسي للنظام');
+    if (existing.isSystem || existing.key === 'SCHOOL_ADMIN') {
+      if (dto.isActive === false) {
+        throw new BadRequestException('لا يمكن تعطيل الدور الأساسي للنظام');
+      }
+      if (dto.permissions !== undefined) {
+        const existingPerms = Array.isArray(existing.permissions)
+          ? (existing.permissions as string[])
+          : [];
+        const existingSet = new Set(existingPerms);
+        const incomingSet = new Set(dto.permissions);
+        const permissionsChanged =
+          dto.permissions.length !== existingPerms.length ||
+          existingSet.size !== incomingSet.size ||
+          dto.permissions.some((p) => !existingSet.has(p));
+        if (permissionsChanged) {
+          throw new ForbiddenException('لا يمكن تعديل صلاحيات الدور الأساسي للنظام');
+        }
+      }
+      if (dto.parentRoleId !== undefined && dto.parentRoleId !== existing.parentRoleId) {
+        throw new BadRequestException('لا يمكن تغيير موقع الدور الأساسي في الشجرة');
+      }
+      if (
+        (dto.nameAr !== undefined && dto.nameAr.trim() !== existing.nameAr) ||
+        (dto.nameEn !== undefined && dto.nameEn.trim() !== existing.nameEn)
+      ) {
+        throw new BadRequestException('لا يمكن تغيير اسم الدور الأساسي للنظام');
+      }
     }
+
+    this.assertCanManageTargetRole(existing.permissions, actorScope);
 
     const parentRoleId =
       dto.parentRoleId !== undefined
         ? await this.validateParentRole(schoolId, dto.parentRoleId, roleId)
         : existing.parentRoleId;
 
+    if (dto.permissions !== undefined) {
+      this.assertCanDelegatePermissions(dto.permissions, actorScope);
+    }
     const permissions =
       dto.permissions !== undefined
-        ? existing.key === 'SCHOOL_ADMIN'
-          ? [...ALL_PERMISSION_KEYS]
-          : sanitizePermissions(dto.permissions)
+        ? sanitizePermissions(dto.permissions)
         : (existing.permissions as string[]);
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -359,6 +432,7 @@ export class CustomRolesService {
     schoolId: string,
     roleId: string,
     actor?: AuditActorContext,
+    actorScope?: RoleActorScope,
   ) {
     const existing = await this.prisma.customRole.findFirst({
       where: { id: roleId, schoolId },
@@ -370,6 +444,7 @@ export class CustomRolesService {
     if (existing.isSystem || existing.key === 'SCHOOL_ADMIN') {
       throw new BadRequestException('لا يمكن حذف الدور الأساسي للنظام');
     }
+    this.assertCanManageTargetRole(existing.permissions, actorScope);
     if (existing._count.memberships > 0) {
       throw new BadRequestException(
         'لا يمكن حذف الدور لأنه مرتبط بموظفين حالياً، انقل الموظفين أولاً',

@@ -273,19 +273,22 @@ export class CustomFieldsService {
     entityType: CustomFieldEntity,
     schoolRoles: SchoolRole[],
     includeInactive = false,
+    schoolPermissions: string[] = [],
   ) {
     this.assertSupportedEntity(entityType);
 
     const isAdminOrVp =
       schoolRoles.includes(SchoolRole.SCHOOL_ADMIN) ||
       schoolRoles.includes(SchoolRole.VICE_PRINCIPAL);
+    const canManageFields =
+      isAdminOrVp || schoolPermissions.includes('custom_fields.manage');
 
     const [definitions, overrides] = await Promise.all([
       this.prisma.customFieldDefinition.findMany({
         where: {
           schoolId,
           entityType,
-          ...(includeInactive && isAdminOrVp ? {} : { isActive: true }),
+          ...(includeInactive && canManageFields ? {} : { isActive: true }),
         },
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
       }),
@@ -294,15 +297,16 @@ export class CustomFieldsService {
       }),
     ]);
 
-    const visibleDefinitions = definitions.filter((def) =>
-      this.canRolesViewField(def.visibility, schoolRoles),
+    const visibleDefinitions = definitions.filter(
+      (def) =>
+        canManageFields || this.canRolesViewField(def.visibility, schoolRoles),
     );
 
     return {
       entityType,
       definitions: visibleDefinitions,
       overrides,
-      presets: isAdminOrVp ? this.listAvailablePresets(entityType) : [],
+      presets: canManageFields ? this.listAvailablePresets(entityType) : [],
     };
   }
 
