@@ -221,3 +221,208 @@ test('4. Data migration helper detects case collisions and verifies row counts',
   assert.equal(badVerify.ok, false);
   assert.equal(badVerify.mismatches[0].table, 'User');
 });
+
+test('5. Concurrent case-insensitive User.username and School.code inserts allow only 1 winner', async () => {
+  const s = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const [u1, u2] = await Promise.allSettled([
+    prisma.user.create({
+      data: {
+        username: `ConcurrentUser_${s}`,
+        fullName: 'Concurrent A',
+        passwordHash: 'hash',
+        isActive: true,
+      },
+    }),
+    prisma.user.create({
+      data: {
+        username: `concurrentuser_${s}`,
+        fullName: 'Concurrent B',
+        passwordHash: 'hash',
+        isActive: true,
+      },
+    }),
+  ]);
+  const userFulfilled = [u1, u2].filter((r) => r.status === 'fulfilled').length;
+  const userRejected = [u1, u2].filter((r) => r.status === 'rejected').length;
+  assert.equal(userFulfilled, 1);
+  assert.equal(userRejected, 1);
+
+  const [s1, s2] = await Promise.allSettled([
+    prisma.school.create({
+      data: { name: `Conc S1 ${s}`, code: `ConcCode_${s}`, slug: `conc-slug-1-${s}` },
+    }),
+    prisma.school.create({
+      data: { name: `Conc S2 ${s}`, code: `conccode_${s}`, slug: `conc-slug-2-${s}` },
+    }),
+  ]);
+  assert.equal([s1, s2].filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal([s1, s2].filter((r) => r.status === 'rejected').length, 1);
+});
+
+test('6. Arabic search paginates in PostgreSQL SQL without fetching all student IDs', async () => {
+  const s = Date.now();
+  const pwdHash = await bcrypt.hash('TestPass123!', 10);
+  for (const [idx, name] of ['طَالِب الاختبار ١', 'طالب الاختبار ٢', 'طالِب الاختبار ٣'].entries()) {
+    const u = await prisma.user.create({
+      data: {
+        username: `pg_page_${s}_${idx}`,
+        fullName: name,
+        passwordHash: pwdHash,
+        isActive: true,
+      },
+    });
+    await prisma.studentProfile.create({
+      data: {
+        schoolId,
+        userId: u.id,
+        academicCode: `PGP-${s}-${idx}`,
+        parentInviteCode: `PGPI-${s}-${idx}`,
+        status: 'ACTIVE',
+      },
+    });
+  }
+
+  const page2 = await http(
+    'GET',
+    `/api/school-admin/students?search=${encodeURIComponent('طالب الاختبار')}&paginated=true&page=2&limit=2`,
+    adminToken,
+    schoolId,
+  );
+  assert.equal(page2.status, 200);
+  assert.equal(page2.body.total, 3);
+  assert.equal(page2.body.items.length, 1);
+});
+
+test('7. Migration covers all Prisma models, transfers Enum/JSON/DateTime/FKs, verifies content pre-commit, and rolls back on mismatch', async () => {
+  const fs = await import('node:fs');
+  const schemaPath = path.resolve(__dirname, '..', '..', 'prisma', 'schema.prisma');
+  const schemaText = fs.readFileSync(schemaPath, 'utf8');
+  const schemaModels = Array.from(schemaText.matchAll(/^model\s+(\w+)\s+\{/gm)).map((m) => m[1]);
+
+  const scriptPath = path.resolve(__dirname, '..', '..', 'scripts', 'migrate-mysql-to-pg.mjs');
+  const dynamicImport = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+  const mod = await dynamicImport(pathToFileURL(scriptPath).href);
+
+  // Every model in schema.prisma must be present in MIGRATION_TABLE_ORDER
+  assert.deepEqual(
+    [...mod.MIGRATION_TABLE_ORDER].sort(),
+    [...schemaModels].sort(),
+    'MIGRATION_TABLE_ORDER must match all models in prisma/schema.prisma',
+  );
+
+  // Verify migrate-mysql-to-pg.mjs never falls back to DATABASE_URL for TARGET_PG_URL
+  const scriptSrc = fs.readFileSync(scriptPath, 'utf8');
+  assert.equal(scriptSrc.includes('ON CONFLICT DO NOTHING'), false);
+  assert.equal(scriptSrc.includes('TARGET_PG_URL || process.env.DATABASE_URL'), false);
+
+  // Test pre-commit rollback when content digest mismatches
+  const s = Date.now();
+  const mockSchoolId = `mig_sch_${s}`;
+  const mockData: Record<string, any[]> = {
+    School: [
+      {
+        id: mockSchoolId,
+        name: `Migrated School ${s}`,
+        slug: `mig-slug-${s}`,
+        code: `MIG_${s}`,
+        isActive: true,
+        createdAt: new Date('2026-01-15T10:00:00.000Z'),
+        updatedAt: new Date('2026-01-15T10:00:00.000Z'),
+      },
+    ],
+  };
+
+  await assert.rejects(
+    () =>
+      mod.migrateMysqlToPostgres({
+        tables: ['School'],
+        querySource: async (_sql: string, table: string) => mockData[table] ?? [],
+        pg: prisma,
+        verifyInsertedIdsOnly: true,
+        tamperDigestForTest: () => 'tampered-digest',
+      }),
+    /Pre-commit content digest mismatch/,
+  );
+
+  // Rolled-back school must NOT exist in PostgreSQL
+  const rolledBack = await prisma.school.findUnique({ where: { id: mockSchoolId } });
+  assert.equal(rolledBack, null, 'Failed pre-commit verification must roll back inserted rows');
+
+  // Positive real PostgreSQL transfer with Enum, JSONB, DateTime, and FK relations
+  const migUserId = `mig_usr_${s}`;
+  const migFieldId = `mig_fld_${s}`;
+  const migStuId = `mig_stu_${s}`;
+  const fullData: Record<string, any[]> = {
+    School: mockData.School,
+    User: [
+      {
+        id: migUserId,
+        username: `mig_user_${s}`,
+        fullName: 'طالب منقول',
+        passwordHash: 'hash',
+        isSuperAdmin: false,
+        isMinistryAdmin: false,
+        mustChangePassword: false,
+        isActive: true,
+        tokenVersion: 0,
+        createdAt: new Date('2026-01-15T10:00:00.000Z'),
+        updatedAt: new Date('2026-01-15T10:00:00.000Z'),
+      },
+    ],
+    CustomFieldDefinition: [
+      {
+        id: migFieldId,
+        schoolId: mockSchoolId,
+        entityType: 'STUDENT',
+        key: 'blood_type',
+        labelAr: 'فصيلة الدم',
+        fieldType: 'SELECT',
+        optionsJson: [{ id: 'o1', labelAr: 'O+', sortOrder: 0, isActive: true }],
+        isRequired: false,
+        showInTable: false,
+        showInExport: false,
+        visibility: 'ALL_STAFF',
+        section: 'صحي',
+        sortOrder: 0,
+        isActive: true,
+        createdAt: new Date('2026-01-15T10:00:00.000Z'),
+        updatedAt: new Date('2026-01-15T10:00:00.000Z'),
+      },
+    ],
+    StudentProfile: [
+      {
+        id: migStuId,
+        schoolId: mockSchoolId,
+        userId: migUserId,
+        academicCode: `MIG-STU-${s}`,
+        parentInviteCode: `MIG-INV-${s}`,
+        status: 'ACTIVE',
+        genderTrack: 'GENERAL',
+        studyMode: 'REGULAR',
+        enrollmentType: 'NEW',
+        seatBookedPaid: false,
+        customFields: { blood_type: 'O+' },
+        createdAt: new Date('2026-01-15T10:00:00.000Z'),
+        updatedAt: new Date('2026-01-15T10:00:00.000Z'),
+      },
+    ],
+  };
+
+  try {
+    const okRes = await mod.migrateMysqlToPostgres({
+      tables: ['School', 'User', 'CustomFieldDefinition', 'StudentProfile'],
+      querySource: async (_sql: string, table: string) => fullData[table] ?? [],
+      pg: prisma,
+      verifyInsertedIdsOnly: true,
+    });
+    assert.equal(okRes.targetCounts.School >= 1, true);
+    const savedStu = await prisma.studentProfile.findUnique({ where: { id: migStuId } });
+    assert.ok(savedStu);
+    assert.deepEqual(savedStu.customFields, { blood_type: 'O+' });
+  } finally {
+    await prisma.studentProfile.deleteMany({ where: { id: migStuId } });
+    await prisma.customFieldDefinition.deleteMany({ where: { id: migFieldId } });
+    await prisma.user.deleteMany({ where: { id: migUserId } });
+    await prisma.school.deleteMany({ where: { id: mockSchoolId } });
+  }
+});

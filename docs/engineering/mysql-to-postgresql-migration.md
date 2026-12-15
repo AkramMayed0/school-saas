@@ -29,6 +29,10 @@ SOURCE_MYSQL_URL="mysql://..." TARGET_PG_URL="postgresql://..." node apps/api/sc
 Confirm exit code `0` and zero mismatches before switching `DATABASE_URL` in production.
 
 ## 4. Rollback Procedure
-Because source MySQL is never mutated during migration:
-1. **Before cutover:** Restore PostgreSQL from `pg_pre_migration_*.dump` (`pg_restore --clean --if-exists -d "$TARGET_PG_URL" ...`) or re-point `DATABASE_URL` back to MySQL if application cutover has not occurred.
-2. **After cutover:** Switch application `DATABASE_URL` back to the preserved MySQL instance (if no post-cutover PG writes need backporting) or restore the PostgreSQL snapshot taken prior to the failed step.
+Because source MySQL is never mutated during migration, a safe rollback requires **both** schema/binary compatibility and post-cutover data handling:
+1. **Before cutover:** Restore PostgreSQL from `pg_pre_migration_*.dump` (`pg_restore --clean --if-exists -d "$TARGET_PG_URL" ...`); `TARGET_PG_URL` is explicitly required and never falls back to `DATABASE_URL`.
+2. **After cutover:**
+   - Put the application in maintenance/read-only mode so no further writes occur during rollback.
+   - **Reconcile post-cutover writes:** Export/backport any new or modified rows written to PostgreSQL after cutover into the preserved MySQL instance (or explicitly confirm zero post-cutover writes).
+   - **Deploy the MySQL-compatible application release:** Roll back the application build/commit to the last MySQL-compatible Prisma schema/provider release (the PostgreSQL Prisma provider build cannot connect to MySQL).
+   - Point `DATABASE_URL` back to MySQL, run smoke verification, and exit maintenance mode.

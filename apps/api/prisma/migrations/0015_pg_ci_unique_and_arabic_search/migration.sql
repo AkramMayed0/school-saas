@@ -1,9 +1,11 @@
--- Enforce case-insensitive identifier uniqueness via triggers (parity with MySQL utf8mb4_unicode_ci without Prisma schema drift)
+-- Enforce concurrency-safe case-insensitive identifier uniqueness via advisory-locked triggers
+-- (parity with MySQL utf8mb4_unicode_ci without Prisma schema drift)
 CREATE OR REPLACE FUNCTION enforce_ci_user_username()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('user_username:' || LOWER(NEW."username")));
   IF EXISTS (
     SELECT 1 FROM "User"
     WHERE LOWER("username") = LOWER(NEW."username")
@@ -27,6 +29,8 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('school_code:' || LOWER(NEW."code")));
+  PERFORM pg_advisory_xact_lock(hashtext('school_slug:' || LOWER(NEW."slug")));
   IF EXISTS (
     SELECT 1 FROM "School"
     WHERE (LOWER("code") = LOWER(NEW."code") OR LOWER("slug") = LOWER(NEW."slug"))
