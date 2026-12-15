@@ -14,7 +14,7 @@ It combines two traditionally separate product categories:
 
 | Workspace Package | Technology | Port (Dev) | Primary Responsibility | Source Root |
 | :--- | :--- | :---: | :--- | :--- |
-| `@school-saas/api` | NestJS 11, Prisma 6, MySQL, Socket.IO, `passport-jwt` | `3001` (`/api`, `/ws/communication`) | Core REST API, tenant/module guards, real-time gateway, Prisma persistence | `apps/api/` |
+| `@school-saas/api` | NestJS 11, Prisma 6, PostgreSQL, Socket.IO, `passport-jwt` | `3001` (`/api`, `/ws/communication`) | Core REST API, tenant/module guards, real-time gateway, Prisma persistence | `apps/api/` |
 | `@school-saas/admin-web` | Next.js 15, React 19, Tailwind CSS, Lucide | `3000` | Super Admin SaaS console (`/super-admin`) and School Staff portal (`/dashboard`) | `apps/admin-web/` |
 | `@school-saas/app` | Expo 58, React Native 0.88, `expo-blur`, Socket.IO | `8081` (Expo Web) | Mobile/web app for Students, Parents, and Staff messaging | `apps/app/` |
 | `@school-saas/shared` | TypeScript | — | Shared enums (`ModuleKey`, `SchoolRole`, `GroupType`) and `MODULE_CATALOG` | `packages/shared/` |
@@ -69,7 +69,7 @@ Tenant entitlements are stored in `SchoolModule` (`@@unique([schoolId, moduleKey
 
 ## 6. Deployment, Environment & Tooling Inventory
 
-- **Database:** MySQL (`prisma/schema.prisma`, `prisma/migrations/0001_init/migration.sql`), seeded via `apps/api/prisma/seed.ts`.
+- **Database:** PostgreSQL (`prisma/schema.prisma`, `prisma/migrations/0001_init/migration.sql`), seeded via `apps/api/prisma/seed.ts`.
 - **CI/CD:** GitHub Actions (`.github/workflows/ci.yml`) running `pnpm install --frozen-lockfile`, `prisma:generate`, `prisma validate`, `tsc --noEmit` on all 3 apps, and `nest build` + `next build`.
 - **Automated Tests:** None (`0` unit, integration, or E2E specs in `apps/` or `packages/`).
-- **Local Launcher:** `start-all.bat` automates XAMPP MySQL check and launches API (`3001`), Admin Web (`3000`), and Expo Web (`8081`).
+- **Local Launcher:** `start-all.bat` checks PostgreSQL (port `5432`) and launches API (`3001`), Admin Web (`3000`), and Expo Web (`8081`).

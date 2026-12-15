@@ -121,7 +121,9 @@ export class AccessScopeService {
             schoolId,
             OR: [
               { teacherUserId: userId },
-              ...(user?.fullName ? [{ teacherName: user.fullName }] : []),
+              ...(user?.fullName
+                ? [{ teacherName: { equals: user.fullName, mode: 'insensitive' as const } }]
+                : []),
             ],
           },
           select: { classroomId: true },
@@ -375,7 +377,9 @@ export class AccessScopeService {
           classroomId,
           OR: [
             { teacherUserId: userId },
-            ...(user?.fullName ? [{ teacherName: user.fullName }] : []),
+            ...(user?.fullName
+              ? [{ teacherName: { equals: user.fullName, mode: 'insensitive' as const } }]
+              : []),
           ],
         },
         include: { subject: { select: { name: true } } },

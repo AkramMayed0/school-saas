@@ -220,10 +220,10 @@ export class MinistryService {
     const q = query.q?.trim();
     if (q) {
       where.OR = [
-        { academicCode: { contains: q } },
-        { enrollmentNumber: { contains: q } },
-        { user: { fullName: { contains: q } } },
-        { user: { username: { contains: q } } },
+        { academicCode: { contains: q, mode: 'insensitive' } },
+        { enrollmentNumber: { contains: q, mode: 'insensitive' } },
+        { user: { fullName: { contains: q, mode: 'insensitive' } } },
+        { user: { username: { contains: q, mode: 'insensitive' } } },
       ];
     }
 

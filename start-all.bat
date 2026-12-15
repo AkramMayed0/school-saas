@@ -9,19 +9,13 @@ echo   Starting School SaaS Platform...
 echo ==========================================
 echo.
 
-REM Check if MySQL (port 3306) is running; if not, try starting XAMPP MySQL
-powershell -Command "if (-not (Test-NetConnection -ComputerName localhost -Port 3306 -InformationLevel Quiet)) { exit 1 }"
+REM Check if PostgreSQL (port 5432) is running
+powershell -Command "if (-not (Test-NetConnection -ComputerName localhost -Port 5432 -InformationLevel Quiet)) { exit 1 }"
 if %errorlevel% neq 0 (
-    if exist "C:\xampp\mysql_start.bat" (
-        echo [1/4] Starting XAMPP MySQL...
-        start "XAMPP MySQL" /min cmd /c "C:\xampp\mysql_start.bat"
-        timeout /t 4 /nobreak >nul
-    ) else (
-        echo [WARNING] MySQL on port 3306 is not running. Please start MySQL in XAMPP!
-        pause
-    )
+    echo [WARNING] PostgreSQL on port 5432 is not running. Please start your PostgreSQL service!
+    pause
 ) else (
-    echo [1/4] MySQL is already running on port 3306.
+    echo [1/4] PostgreSQL is already running on port 5432.
 )
 
 echo [2/4] Starting Backend API (http://localhost:3001/api)...

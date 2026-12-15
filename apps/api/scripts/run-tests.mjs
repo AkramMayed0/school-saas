@@ -198,7 +198,7 @@ export function runTestSuite({
   try {
     const reporterUrl = pathToFileURL(REPORTER_PATH).href;
     // Serial file execution (--test-concurrency=1) is required because the E2E/integration
-    // suites share a single MySQL database (TEST_DATABASE_URL) and perform table cleanups.
+    // suites share a single PostgreSQL database (TEST_DATABASE_URL) and perform table cleanups.
     const args = [
       '--test',
       '--test-concurrency=1',

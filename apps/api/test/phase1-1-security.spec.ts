@@ -8,7 +8,7 @@ import * as bcrypt from 'bcryptjs';
 
 process.env.DATABASE_URL =
   process.env.TEST_DATABASE_URL ||
-  'mysql://root@localhost:3306/school_saas_test';
+  'postgresql://postgres:postgres@localhost:5432/school_saas_test?schema=public';
 process.env.JWT_SECRET =
   process.env.JWT_SECRET || 'isolated-test-jwt-secret-key';
 

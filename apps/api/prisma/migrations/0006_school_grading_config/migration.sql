@@ -1,2 +1,2 @@
 -- AlterTable
-ALTER TABLE `School` ADD COLUMN `gradingConfig` JSON NULL;
+ALTER TABLE "School" ADD COLUMN "gradingConfig" JSONB;

@@ -9,7 +9,7 @@
 | الطبقة | التقنية المعتمدة | الملاحظات المثبتة |
 | :--- | :--- | :--- |
 | **إدارة المستودع** | `pnpm workspaces` + `TypeScript 5.7` | حزمة مشتركة `@school-saas/shared` توحّد الأنواع والقواعد بين الخادم والواجهات. |
-| **الخادم الخلفي** | `NestJS 11` + `Prisma 6` + `MySQL` | بنية معيارية (`core/` + `modules/`)، بادئة `/api`، تحقق عبر `class-validator`. |
+| **الخادم الخلفي** | `NestJS 11` + `Prisma 6` + `PostgreSQL` | بنية معيارية (`core/` + `modules/`)، بادئة `/api`، تحقق عبر `class-validator`. |
 | **الاتصال اللحظي** | `Socket.IO` (`/ws/communication`) | تحقق من JWT و`tokenVersion` وعضوية المدرسة والمجموعة قبل الانضمام للغرف. |
 | **لوحة الويب** | `Next.js 15` (App Router) + `React 19` + `Tailwind` | دعم RTL/LTR وDark/Light، تصدير CSV محصّن، استيراد Excel محمي من هجمات Zip/Formula. |
 | **تطبيق الجوال** | `Expo 58` + `React Native 0.88` | تنقل مخصص بـ `useState` بدون `React Navigation`؛ التحديث عبر Polling كل 8 ثوانٍ + WebSocket للمحادثات والمجموعات. |
