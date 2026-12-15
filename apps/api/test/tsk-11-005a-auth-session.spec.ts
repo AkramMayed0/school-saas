@@ -726,21 +726,29 @@ test('AC-005A-05: WS enforces school tenant isolation and preserves legitimate m
     );
     assert.equal(sockA.rooms.has(`conv:${convBId}`), false);
 
-    // Multi-school user (no pinned schoolId at handshake) can join both School A and School B rooms
-    const multiSock = hub.createMockSocket(multiToken);
-    await gateway.handleConnection(multiSock.socket);
-    assert.equal(multiSock.disconnected, false);
+    // Multi-school user: each socket is pinned to one school context (joining School A blocks School B on the same socket)
+    const multiSockA = hub.createMockSocket(multiToken);
+    await gateway.handleConnection(multiSockA.socket);
+    assert.equal(multiSockA.disconnected, false);
 
-    const joinA = await gateway.handleJoinConversation(multiSock.socket, convAId);
+    const joinA = await gateway.handleJoinConversation(multiSockA.socket, convAId);
     assert.equal(joinA.ok, true);
-    const joinB = await gateway.handleJoinConversation(multiSock.socket, convBId);
+    const joinBOnSameSocket = await gateway.handleJoinConversation(multiSockA.socket, convBId);
+    assert.equal(joinBOnSameSocket.ok, false);
+    assert.equal(joinBOnSameSocket.code, 'FORBIDDEN');
+
+    // Separate socket for School B works independently
+    const multiSockB = hub.createMockSocket(multiToken, schoolBId);
+    await gateway.handleConnection(multiSockB.socket);
+    assert.equal(multiSockB.disconnected, false);
+    const joinB = await gateway.handleJoinConversation(multiSockB.socket, convBId);
     assert.equal(joinB.ok, true);
-    const joinGroupB = await gateway.handleJoinGroup(multiSock.socket, groupBId);
+    const joinGroupB = await gateway.handleJoinGroup(multiSockB.socket, groupBId);
     assert.equal(joinGroupB.ok, true);
 
     await gateway.emitGroupPost(groupBId, { id: 'post-b-1' });
     assert.equal(
-      multiSock.events.some((e) => e.event === 'group_post'),
+      multiSockB.events.some((e) => e.event === 'group_post'),
       true,
     );
   } finally {
