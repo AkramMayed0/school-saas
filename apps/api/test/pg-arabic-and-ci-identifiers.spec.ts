@@ -381,7 +381,7 @@ test('7. Migration covers all Prisma models, transfers Enum/JSON/DateTime/FKs, v
         isRequired: false,
         showInTable: false,
         showInExport: false,
-        visibility: 'ALL_STAFF',
+        visibility: 'PARENT_AND_STUDENT',
         section: 'صحي',
         sortOrder: 0,
         isActive: true,
