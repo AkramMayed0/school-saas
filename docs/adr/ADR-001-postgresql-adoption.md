@@ -12,7 +12,7 @@
 
 ## Decision
 1. **Primary Database Engine:** PostgreSQL 16 (`provider = "postgresql"` in `apps/api/prisma/schema.prisma`).
-2. **Case-Insensitive Identifiers:** Because PostgreSQL `TEXT` comparisons are case-sensitive (unlike MySQL `utf8mb4_unicode_ci`), case-insensitive uniqueness is enforced via functional unique indexes in migration `0015_pg_ci_unique_and_arabic_search` (`LOWER("username")`, `LOWER("code")`, `LOWER("slug")`) alongside case-insensitive lookups in application services.
+2. **Case-Insensitive Identifiers:** Because PostgreSQL `TEXT` comparisons are case-sensitive (unlike MySQL `utf8mb4_unicode_ci`), case-insensitive uniqueness is enforced at the database level via `BEFORE INSERT OR UPDATE` triggers (`trg_user_username_ci`, `trg_school_identifiers_ci`) in migration `0015_pg_ci_unique_and_arabic_search` (preserving Prisma `migrate diff` parity) alongside case-insensitive lookups in application services.
 3. **Arabic Search Normalization:** Because PostgreSQL `ILIKE` does not fold Arabic hamza forms (`أ/إ/آ/ٱ` → `ا`), `ى` → `ي`, `ة` → `ه`, or strip diacritics (tashkeel), migration `0015` defines an immutable `normalize_arabic(text)` SQL function used by student search queries (`school-admin` and `ministry`), paired with `normalizeArabicText()` in `apps/api/src/core/common/arabic-search.util.ts`.
 4. **Concurrency & Transaction Error Handling:** PostgreSQL aborts the current transaction block (`25P02`) after any failed statement (such as `P2002` unique constraint violation). Concurrent write paths (`applyPreset`, `createDefinition`, `initialize-defaults`, school config updates) must serialize on row locks (`SELECT ... FOR UPDATE`) and/or use explicit `SAVEPOINT`s before catching `P2002`.
 

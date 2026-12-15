@@ -130,7 +130,45 @@ async function main() {
       return;
     }
 
-    console.log('Pre-flight checks passed. Ready for pgloader / Prisma batch copy in MIGRATION_TABLE_ORDER.');
+    console.log('Pre-flight checks passed. Copying tables into PostgreSQL in topological order...');
+    const BATCH_SIZE = 250;
+    await pg.$transaction(async (tx) => {
+      for (const table of MIGRATION_TABLE_ORDER) {
+        const [rows] = await conn.query(`SELECT * FROM \`${table}\``);
+        if (!rows.length) continue;
+        const columns = Object.keys(rows[0]);
+        const quotedCols = columns.map((c) => `"${c}"`).join(', ');
+        for (let i = 0; i < rows.length; i += BATCH_SIZE) {
+          const chunk = rows.slice(i, i + BATCH_SIZE);
+          const params = [];
+          const valuesSql = chunk
+            .map((row) => {
+              const placeholders = columns.map((col) => {
+                params.push(row[col]);
+                return `$${params.length}`;
+              });
+              return `(${placeholders.join(', ')})`;
+            })
+            .join(', ');
+          await tx.$executeRawUnsafe(
+            `INSERT INTO "${table}" (${quotedCols}) VALUES ${valuesSql} ON CONFLICT DO NOTHING`,
+            ...params,
+          );
+        }
+      }
+    });
+
+    const postCounts = {};
+    for (const table of MIGRATION_TABLE_ORDER) {
+      const tgtRows = await pg.$queryRawUnsafe(`SELECT COUNT(*)::int AS cnt FROM "${table}"`);
+      postCounts[table] = Number(tgtRows[0]?.cnt ?? 0);
+    }
+    const postReport = verifyRowCounts(sourceCounts, postCounts);
+    if (!postReport.ok) {
+      console.error('Post-migration row count verification failed:', postReport.mismatches);
+      process.exit(3);
+    }
+    console.log('Migration and row-count verification succeeded:', postCounts);
   } finally {
     await conn.end();
     await pg.$disconnect();

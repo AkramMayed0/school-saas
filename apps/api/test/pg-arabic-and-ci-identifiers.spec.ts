@@ -203,9 +203,10 @@ test('3. PostgreSQL enforces case-insensitive uniqueness on User.username and Sc
 
 test('4. Data migration helper detects case collisions and verifies row counts', async () => {
   const scriptUrl = pathToFileURL(
-    path.resolve(__dirname, '..', '..', '..', 'scripts', 'migrate-mysql-to-pg.mjs'),
+    path.resolve(__dirname, '..', '..', 'scripts', 'migrate-mysql-to-pg.mjs'),
   ).href;
-  const mod = await import(scriptUrl);
+  const dynamicImport = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+  const mod = await dynamicImport(scriptUrl);
   const collisions = mod.findCaseInsensitiveCollisions(
     [{ username: 'Admin' }, { username: 'admin' }, { username: 'user1' }],
     'username',
