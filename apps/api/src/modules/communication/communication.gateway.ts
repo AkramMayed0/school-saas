@@ -83,19 +83,46 @@ export class CommunicationGateway
       const sockets = await fetchAll.call(this.server);
       if (!sockets || sockets.length === 0) return;
 
-      const remainingActiveSchoolsCache = new Map<string, Promise<number>>();
-      const getRemainingActiveSchoolCount = (userId: string) => {
-        let pending = remainingActiveSchoolsCache.get(userId);
+      const userAccessCache = new Map<
+        string,
+        Promise<{
+          isPlatformUser: boolean;
+          belongsToDeactivatedSchool: boolean;
+          remainingActiveSchools: number;
+        }>
+      >();
+      const getUserAccessState = (userId: string) => {
+        let pending = userAccessCache.get(userId);
         if (!pending) {
-          pending = this.prisma.schoolMembership.count({
-            where: {
-              userId,
-              isActive: true,
-              schoolId: { not: schoolId },
-              school: { isActive: true },
-            },
-          });
-          remainingActiveSchoolsCache.set(userId, pending);
+          pending = (async () => {
+            const [user, membershipInSchool, remainingActiveSchools] =
+              await Promise.all([
+                this.prisma.user.findUnique({
+                  where: { id: userId },
+                  select: { isSuperAdmin: true, isMinistryAdmin: true },
+                }),
+                this.prisma.schoolMembership.findUnique({
+                  where: { userId_schoolId: { userId, schoolId } },
+                  select: { id: true },
+                }),
+                this.prisma.schoolMembership.count({
+                  where: {
+                    userId,
+                    isActive: true,
+                    schoolId: { not: schoolId },
+                    school: { isActive: true },
+                  },
+                }),
+              ]);
+            return {
+              isPlatformUser: Boolean(
+                user?.isSuperAdmin || user?.isMinistryAdmin,
+              ),
+              belongsToDeactivatedSchool: Boolean(membershipInSchool),
+              remainingActiveSchools,
+            };
+          })();
+          userAccessCache.set(userId, pending);
         }
         return pending;
       };
@@ -130,7 +157,7 @@ export class CommunicationGateway
             for (const [room, roomSchoolId] of Object.entries(roomSchools)) {
               if (roomSchoolId === schoolId) {
                 hadRoomInSchool = true;
-                socket.leave(room);
+                await socket.leave(room);
                 delete roomSchools[room];
               }
             }
@@ -139,8 +166,16 @@ export class CommunicationGateway
           const userId = socket.data?.userId as string | undefined;
           if (!userId || pinnedSchoolId) return;
 
-          const remaining = await getRemainingActiveSchoolCount(userId);
-          if (remaining === 0) {
+          const access = await getUserAccessState(userId);
+          // Do not disconnect unrelated platform users or users with no tie to the deactivated school
+          if (
+            access.isPlatformUser ||
+            (!access.belongsToDeactivatedSchool && !hadRoomInSchool)
+          ) {
+            return;
+          }
+
+          if (access.remainingActiveSchools === 0) {
             try {
               socket.emit('session_revoked', {
                 code: 'SCHOOL_DEACTIVATED',

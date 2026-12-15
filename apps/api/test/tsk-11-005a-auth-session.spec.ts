@@ -953,6 +953,11 @@ test('School deactivation revokes deactivated school access/WS without breaking 
     assert.equal((await gateway.handleJoinConversation(multiSock.socket, convBId)).ok, true);
     assert.equal((await gateway.handleJoinGroup(multiSock.socket, groupBId)).ok, true);
 
+    // 3) Unrelated platform SuperAdmin socket must NOT be disconnected when School A is deactivated
+    const superSock = hub.createMockSocket(superAdminToken);
+    await gateway.handleConnection(superSock.socket);
+    assert.equal(superSock.disconnected, false);
+
     // Deactivate School A in DB and trigger school-scoped deactivation notification
     await prisma.school.update({
       where: { id: schoolAId },
@@ -960,6 +965,9 @@ test('School deactivation revokes deactivated school access/WS without breaking 
     });
     notifySchoolDeactivated(schoolAId);
     await gateway.disconnectSchoolSessions(schoolAId);
+
+    // Unrelated SuperAdmin socket remains connected
+    assert.equal(superSock.disconnected, false);
 
     // Pinned School A socket is immediately disconnected
     assert.equal(pinnedSockA.disconnected, true);

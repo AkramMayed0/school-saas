@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   SafeAreaView,
   ScrollView,
@@ -31,6 +31,12 @@ export function LoginScreen({
   const [inviteCode, setInviteCode] = useState('');
   const [error, setError] = useState(notice || '');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (notice) {
+      setError(notice);
+    }
+  }, [notice]);
 
   async function handleLogin() {
     setError('');

@@ -194,6 +194,7 @@ export default function LoginPage() {
             </Button>
           </form>
 
+          {process.env.NODE_ENV !== 'production' && (
           <div className="pt-3 border-t border-academic-border space-y-2">
             <p className="text-[11px] font-medium text-academic-muted">
               {isAr ? 'تعبئة سريعة لحسابات الاختبار:' : 'Quick-fill demo accounts:'}
@@ -279,6 +280,7 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
+          )}
         </Surface>
       </div>
 
