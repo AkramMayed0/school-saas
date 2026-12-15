@@ -75,3 +75,101 @@ jobs:
         run: |
           pnpm --filter @school-saas/api build
           pnpm --filter @school-saas/admin-web build
+
+  migration-rehearsal:
+    name: Real MySQL to PostgreSQL Migration Rehearsal
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_mysql_password
+          MYSQL_DATABASE: school_saas_mysql
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uci_root -pci_mysql_password || mysqladmin ping -h 127.0.0.1 -uroot -pci_mysql_password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_pg_password
+          POSTGRES_DB: school_saas_pg_rehearsal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d school_saas_pg_rehearsal"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare isolated MySQL source & PostgreSQL target schemas
+        run: |
+          pnpm --filter @school-saas/api prisma:generate
+          sed 's/provider = "postgresql"/provider = "mysql"/' apps/api/prisma/schema.prisma > /tmp/mysql-schema.prisma
+          DATABASE_URL="mysql://root:ci_mysql_password@127.0.0.1:3306/school_saas_mysql" pnpm --filter @school-saas/api exec prisma db push --schema=/tmp/mysql-schema.prisma --skip-generate
+          DATABASE_URL="postgresql://postgres:ci_pg_password@127.0.0.1:5432/school_saas_pg_rehearsal?schema=public" pnpm --filter @school-saas/api exec prisma migrate deploy
+
+      - name: Run full MySQL -> PostgreSQL Migration Rehearsal (dry-run, migrate, verify-only)
+        env:
+          SOURCE_MYSQL_URL: mysql://root:ci_mysql_password@127.0.0.1:3306/school_saas_mysql
+          TARGET_PG_URL: postgresql://postgres:ci_pg_password@127.0.0.1:5432/school_saas_pg_rehearsal?schema=public
+          NODE_PATH: /tmp/rehearsal-deps/node_modules
+        run: |
+          npm install --prefix /tmp/rehearsal-deps --no-save mysql2
+          node - <<'EOF'
+          const mysql = require('/tmp/rehearsal-deps/node_modules/mysql2/promise');
+          (async () => {
+            const conn = await mysql.createConnection(process.env.SOURCE_MYSQL_URL);
+            const now = new Date('2026-02-01T12:30:00.000Z');
+            await conn.query(
+              'INSERT INTO ModuleDefinition (`key`, nameAr, nameEn, description, monthlyPrice) VALUES (?, ?, ?, ?, ?)',
+              ['COMMUNICATION', 'التواصل', 'Communication', 'وصف التواصل', '49.50'],
+            );
+            await conn.query(
+              'INSERT INTO School (id, name, slug, code, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              ['reh_sch_1', 'مدرسة التجربة', 'reh-school', 'REH01', 1, now, now],
+            );
+            await conn.query(
+              'INSERT INTO User (id, username, fullName, passwordHash, isSuperAdmin, isMinistryAdmin, mustChangePassword, isActive, tokenVersion, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              ['reh_usr_1', 'Reh_Student_1', 'أَحْمَد التجربة', 'hashed_pw', 0, 0, 0, 1, 0, now, now],
+            );
+            await conn.query(
+              'INSERT INTO CustomFieldDefinition (id, schoolId, entityType, `key`, labelAr, fieldType, optionsJson, isRequired, showInTable, showInExport, visibility, section, sortOrder, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              ['reh_fld_1', 'reh_sch_1', 'STUDENT', 'bus_zone', 'المنطقة', 'SELECT', JSON.stringify([{ id: 'z1', labelAr: 'شمال' }]), 0, 1, 0, 'PARENT_AND_STUDENT', 'عام', 0, 1, now, now],
+            );
+            await conn.query(
+              'INSERT INTO StudentProfile (id, schoolId, userId, academicCode, parentInviteCode, status, genderTrack, studyMode, enrollmentType, seatBookedPaid, customFields) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              ['reh_stu_1', 'reh_sch_1', 'reh_usr_1', 'REH-001', 'REH-INV-1', 'ACTIVE', 'GENERAL', 'REGULAR', 'NEW', 1, JSON.stringify({ bus_zone: 'north' })],
+            );
+            await conn.query(
+              'INSERT INTO AuditLog (id, schoolId, actorUserId, action, entityType, entityId, metadata, userAgent, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              ['reh_aud_1', 'reh_sch_1', 'reh_usr_1', 'SCHOOL_CREATED', 'School', 'reh_sch_1', JSON.stringify({ b: 2, a: 1 }), '{"plainText":"notJson"}', now],
+            );
+            await conn.end();
+            console.log('Seeded real MySQL 8.0 source rows successfully.');
+          })();
+          EOF
+          node apps/api/scripts/migrate-mysql-to-pg.mjs --dry-run
+          node apps/api/scripts/migrate-mysql-to-pg.mjs
+          node apps/api/scripts/migrate-mysql-to-pg.mjs --verify-only

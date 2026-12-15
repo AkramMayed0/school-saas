@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { Prisma, StudentStatus } from '@prisma/client';
 import { MinistryPermissions, normalizeMinistryPermissions } from '@school-saas/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { searchStudentIdsPaginated } from '../common/arabic-search.util';
 import { AuthUserPayload } from '../decorators/current-user.decorator';
 
 @Injectable()
@@ -218,21 +219,34 @@ export class MinistryService {
     }
 
     const q = query.q?.trim();
+    let totalOverride: number | null = null;
+    let skipInPrisma = skip;
+    let takeInPrisma = limit;
     if (q) {
-      where.OR = [
-        { academicCode: { contains: q, mode: 'insensitive' } },
-        { enrollmentNumber: { contains: q, mode: 'insensitive' } },
-        { user: { fullName: { contains: q, mode: 'insensitive' } } },
-        { user: { username: { contains: q, mode: 'insensitive' } } },
-      ];
+      const pageResult = await searchStudentIdsPaginated(this.prisma, {
+        schoolId: query.schoolId?.trim() || null,
+        rawQuery: q,
+        status: query.status || null,
+        genderTrack: query.genderTrack || null,
+        hasScholarship: query.hasScholarship === 'true',
+        orderBy: 'id_desc',
+        skip,
+        take: limit,
+      });
+      where.id = { in: pageResult.ids };
+      totalOverride = pageResult.total;
+      skipInPrisma = 0;
+      takeInPrisma = Math.max(pageResult.ids.length, 1);
     }
 
     const [total, items] = await Promise.all([
-      this.prisma.studentProfile.count({ where }),
+      totalOverride !== null
+        ? Promise.resolve(totalOverride)
+        : this.prisma.studentProfile.count({ where }),
       this.prisma.studentProfile.findMany({
         where,
-        skip,
-        take: limit,
+        skip: skipInPrisma,
+        take: takeInPrisma,
         orderBy: [{ id: 'desc' }],
         select: {
           id: true,
