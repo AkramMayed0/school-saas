@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 /**
  * Safe, verifiable MySQL -> PostgreSQL data migration helper.
@@ -311,7 +314,16 @@ async function main() {
     process.exit(1);
   }
 
-  const mysql = await import('mysql2/promise').catch(() => null);
+  let mysql = await import('mysql2/promise').catch(() => null);
+  if (!mysql && process.env.NODE_PATH) {
+    try {
+      const req = createRequire(import.meta.url);
+      const resolved = req.resolve('mysql2/promise', { paths: process.env.NODE_PATH.split(path.delimiter) });
+      mysql = await import(pathToFileURL(resolved).href);
+    } catch {
+      mysql = null;
+    }
+  }
   const { PrismaClient } = await import('@prisma/client');
   if (!mysql) {
     console.error(
@@ -411,7 +423,7 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   main().catch((err) => {
     console.error(err);
     process.exit(1);

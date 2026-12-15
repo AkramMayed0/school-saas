@@ -4,7 +4,13 @@ CREATE OR REPLACE FUNCTION enforce_ci_user_username()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  tx_iso text := current_setting('transaction_isolation');
 BEGIN
+  IF tx_iso <> 'read committed' THEN
+    RAISE EXCEPTION 'Case-insensitive uniqueness requires READ COMMITTED isolation level (got %)', tx_iso
+      USING ERRCODE = '25001';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtext('user_username:' || LOWER(NEW."username")));
   IF EXISTS (
     SELECT 1 FROM "User"
@@ -28,7 +34,13 @@ CREATE OR REPLACE FUNCTION enforce_ci_school_identifiers()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  tx_iso text := current_setting('transaction_isolation');
 BEGIN
+  IF tx_iso <> 'read committed' THEN
+    RAISE EXCEPTION 'Case-insensitive uniqueness requires READ COMMITTED isolation level (got %)', tx_iso
+      USING ERRCODE = '25001';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtext('school_code:' || LOWER(NEW."code")));
   PERFORM pg_advisory_xact_lock(hashtext('school_slug:' || LOWER(NEW."slug")));
   IF EXISTS (

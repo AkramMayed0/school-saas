@@ -525,4 +525,22 @@ test('10. Advisory-locked CI triggers serialize concurrent READ COMMITTED transa
   ]);
   assert.equal([r1, r2].filter((r) => r.status === 'fulfilled').length, 1);
   assert.equal([r1, r2].filter((r) => r.status === 'rejected').length, 1);
+
+  // Non-ReadCommitted isolation levels (e.g. RepeatableRead) must be rejected explicitly, never silently bypass
+  await assert.rejects(
+    () =>
+      prisma.$transaction(
+        async (tx) =>
+          tx.user.create({
+            data: {
+              username: `AdvRR_${s}`,
+              fullName: 'Adv RR',
+              passwordHash: 'hash',
+              isActive: true,
+            },
+          }),
+        { isolationLevel: 'RepeatableRead' },
+      ),
+    /READ COMMITTED/i,
+  );
 });
