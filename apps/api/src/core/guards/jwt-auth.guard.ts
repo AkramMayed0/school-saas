@@ -8,6 +8,7 @@ import { AuthUserPayload } from '../decorators/current-user.decorator';
 
 const MUST_CHANGE_PASSWORD_ALLOWED_PATHS = new Set([
   '/api/auth/change-password',
+  '/api/auth/logout',
   '/api/auth/me',
 ]);
 

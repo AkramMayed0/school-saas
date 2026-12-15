@@ -4,6 +4,10 @@ import { normalizeMinistryPermissions } from '@school-saas/shared';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  notifyUsersRevoked,
+  revokeUserSessionsTx,
+} from '../auth/session-revocation';
+import {
   CreateMinistryUserDto,
   CreateSchoolDto,
   ToggleSchoolModuleDto,
@@ -206,28 +210,43 @@ export class TenantsService {
       ? normalizeMinistryPermissions({ ...currentPerms, ...dto.permissions })
       : currentPerms;
 
-    const updated = await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
-        ...(dto.ministryTitle !== undefined
-          ? { ministryTitle: dto.ministryTitle.trim() || null }
-          : {}),
-        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
-        ...(dto.permissions !== undefined
-          ? { ministryPermissions: nextPerms as unknown as Prisma.InputJsonValue }
-          : {}),
-      },
-      select: {
-        id: true,
-        username: true,
-        fullName: true,
-        ministryTitle: true,
-        ministryPermissions: true,
-        isActive: true,
-        createdAt: true,
-      },
+    const shouldRevoke =
+      dto.isActive === false || dto.permissions !== undefined;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.user.update({
+        where: { id: userId },
+        data: {
+          ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
+          ...(dto.ministryTitle !== undefined
+            ? { ministryTitle: dto.ministryTitle.trim() || null }
+            : {}),
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+          ...(dto.permissions !== undefined
+            ? { ministryPermissions: nextPerms as unknown as Prisma.InputJsonValue }
+            : {}),
+        },
+        select: {
+          id: true,
+          username: true,
+          fullName: true,
+          ministryTitle: true,
+          ministryPermissions: true,
+          isActive: true,
+          createdAt: true,
+        },
+      });
+
+      if (shouldRevoke) {
+        await revokeUserSessionsTx(tx, userId);
+      }
+
+      return row;
     });
+
+    if (shouldRevoke) {
+      notifyUsersRevoked([userId]);
+    }
 
     return {
       ...updated,

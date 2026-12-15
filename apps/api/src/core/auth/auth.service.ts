@@ -8,7 +8,9 @@ import { JwtService } from '@nestjs/jwt';
 import { CustomFieldEntity, SchoolRole } from '@prisma/client';
 import { normalizeMinistryPermissions } from '@school-saas/shared';
 import * as bcrypt from 'bcryptjs';
+import { AuditLogService } from '../audit-log/audit-log.service';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
+import { notifyUsersRevoked } from './session-revocation';
 import { resolveEffectivePermissions } from '../roles/custom-roles.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -24,6 +26,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly customFieldsService: CustomFieldsService,
+    private readonly auditLog: AuditLogService,
   ) {}
 
   async login(dto: LoginDto) {
@@ -238,9 +241,74 @@ export class AuthService {
       },
     });
 
+    notifyUsersRevoked([updatedUser.id]);
+
     return {
       success: true,
       accessToken: this.signToken(updatedUser),
+    };
+  }
+
+  async logout(
+    userId: string,
+    context?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          isActive: true,
+          memberships: {
+            where: { isActive: true },
+            select: { schoolId: true },
+            orderBy: { createdAt: 'asc' },
+            take: 1,
+          },
+        },
+      });
+
+      if (!existing || !existing.isActive) {
+        throw new UnauthorizedException('User not found or inactive');
+      }
+
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data: {
+          tokenVersion: { increment: 1 },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      const auditSchoolId = existing.memberships[0]?.schoolId ?? 'PLATFORM';
+      await this.auditLog.log(
+        {
+          schoolId: auditSchoolId,
+          actorUserId: userId,
+          action: 'AUTH_LOGOUT',
+          entityType: 'User',
+          entityId: userId,
+          metadata: {
+            scope: 'ALL_SESSIONS',
+            revokedBy: 'USER_LOGOUT',
+          },
+          ipAddress: context?.ipAddress ?? null,
+          userAgent: context?.userAgent ?? null,
+        },
+        tx,
+      );
+
+      return updated;
+    });
+
+    notifyUsersRevoked([result.id]);
+
+    return {
+      success: true,
+      revokedAllSessions: true,
+      userId: result.id,
     };
   }
 

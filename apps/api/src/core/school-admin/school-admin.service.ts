@@ -28,6 +28,10 @@ import {
   normalizeStudentPolicyConfig,
 } from '@school-saas/shared';
 import { AccessScopeService } from '../access-scope/access-scope.service';
+import {
+  notifyUsersRevoked,
+  revokeUserSessionsTx,
+} from '../auth/session-revocation';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { serializeCsv } from '../common/csv.util';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
@@ -1503,6 +1507,8 @@ export class SchoolAdminService {
       },
     });
 
+    notifyUsersRevoked([membership.userId]);
+
     if (actorUserId) {
       await this.auditLog.log({
         schoolId,
@@ -2016,6 +2022,10 @@ export class SchoolAdminService {
         },
       });
     });
+
+    if (dto.isActive === false) {
+      notifyUsersRevoked([updated.user.id]);
+    }
 
     if (actorUserId && dto.customFields !== undefined) {
       await this.auditLog.log({
@@ -2682,7 +2692,12 @@ export class SchoolAdminService {
       throw new NotFoundException('Staff membership not found');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const shouldRevoke =
+      dto.isActive === false ||
+      dto.roles !== undefined ||
+      dto.customRoleIds !== undefined;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
       if (dto.fullName !== undefined) {
         await tx.user.update({
           where: { id: membership.userId },
@@ -2695,12 +2710,6 @@ export class SchoolAdminService {
           where: { id: membershipId },
           data: { isActive: dto.isActive },
         });
-        if (dto.isActive === false) {
-          await tx.user.update({
-            where: { id: membership.userId },
-            data: { tokenVersion: { increment: 1 } },
-          });
-        }
       }
 
       if (dto.roles !== undefined) {
@@ -2732,6 +2741,10 @@ export class SchoolAdminService {
         }
       }
 
+      if (shouldRevoke) {
+        await revokeUserSessionsTx(tx, membership.userId);
+      }
+
       return tx.schoolMembership.findUnique({
         where: { id: membershipId },
         include: {
@@ -2760,6 +2773,12 @@ export class SchoolAdminService {
         },
       });
     });
+
+    if (shouldRevoke) {
+      notifyUsersRevoked([membership.userId]);
+    }
+
+    return updated;
   }
 
   async resetStaffPassword(
@@ -2788,6 +2807,8 @@ export class SchoolAdminService {
         tokenVersion: { increment: 1 },
       },
     });
+
+    notifyUsersRevoked([membership.userId]);
 
     if (actorUserId) {
       await this.auditLog.log({

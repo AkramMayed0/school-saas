@@ -31,7 +31,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { API_URL, apiFetch, AuthSession, clearSession, getSession } from '@/lib/api';
+import { API_URL, apiFetch, AuthSession, getSession, logoutSession } from '@/lib/api';
 import {
   applyDocumentDirection,
   getSavedLocale,
@@ -779,8 +779,9 @@ export default function SchoolDashboardPage() {
             type="button"
             size="sm"
             onClick={() => {
-              clearSession();
-              router.replace('/login');
+              void logoutSession().finally(() => {
+                router.replace('/login');
+              });
             }}
           >
             {isAr ? 'تسجيل الخروج' : 'Sign Out'}
@@ -803,8 +804,9 @@ export default function SchoolDashboardPage() {
         setTab(id as Tab);
       }}
       onLogout={() => {
-        clearSession();
-        router.push('/login');
+        void logoutSession().finally(() => {
+          router.push('/login');
+        });
       }}
       locale={locale}
       onToggleLocale={toggleLocale}

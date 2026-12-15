@@ -14,7 +14,7 @@ import {
   DEFAULT_MINISTRY_PERMISSIONS,
   MinistryPermissions,
 } from '@school-saas/shared';
-import { apiFetch, clearSession, getSession } from '@/lib/api';
+import { apiFetch, getSession, logoutSession } from '@/lib/api';
 import {
   applyDocumentDirection,
   getSavedLocale,
@@ -332,8 +332,9 @@ export default function MinistryPortalPage() {
       locale={locale}
       onToggleLocale={toggleLocale}
       onLogout={() => {
-        clearSession();
-        router.push('/login');
+        void logoutSession().finally(() => {
+          router.push('/login');
+        });
       }}
     >
       <div className="space-y-4">

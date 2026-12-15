@@ -38,6 +38,49 @@ export interface AuthSession {
 }
 
 const SESSION_KEY = 'school_saas_admin_session';
+const AUTH_NOTICE_KEY = 'school_saas_auth_notice';
+const DEFAULT_SESSION_EXPIRED_NOTICE =
+  'تم إنهاء جلستك (بسبب تحديث الصلاحيات أو تسجيل الخروج). يرجى تسجيل الدخول مجدداً.';
+
+export function consumeAuthNotice(): string | null {
+  if (typeof window === 'undefined') return null;
+  const msg = sessionStorage.getItem(AUTH_NOTICE_KEY);
+  if (msg) {
+    sessionStorage.removeItem(AUTH_NOTICE_KEY);
+  }
+  return msg;
+}
+
+export function handleSessionInvalidated(customMessage?: string) {
+  clearSession();
+  if (typeof window !== 'undefined') {
+    sessionStorage.setItem(
+      AUTH_NOTICE_KEY,
+      customMessage?.trim() || DEFAULT_SESSION_EXPIRED_NOTICE,
+    );
+    if (window.location.pathname !== '/login') {
+      window.location.replace('/login?reason=session_expired');
+    }
+  }
+}
+
+export async function logoutSession(): Promise<void> {
+  const session = getSession();
+  if (session?.accessToken) {
+    try {
+      await fetch(`${API_URL}/auth/logout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.accessToken}`,
+        },
+      });
+    } catch {
+      // Best-effort server-side invalidation; always clear local session below.
+    }
+  }
+  clearSession();
+}
 
 export function getSession(): AuthSession | null {
   if (typeof window === 'undefined') return null;
@@ -86,6 +129,13 @@ export async function apiFetch<T>(
       Array.isArray(errBody?.message)
         ? errBody.message.join(', ')
         : errBody?.message || `HTTP ${res.status}`;
+
+    const isPublicAuthEndpoint =
+      path.startsWith('/auth/login') || path.startsWith('/auth/activate-parent');
+    if (res.status === 401 && session?.accessToken && !isPublicAuthEndpoint) {
+      handleSessionInvalidated();
+    }
+
     throw new Error(msg);
   }
 

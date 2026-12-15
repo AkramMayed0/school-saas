@@ -3,7 +3,12 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Globe, Lock, Moon, Sun, User } from 'lucide-react';
-import { apiFetch, AuthSession, saveSession } from '@/lib/api';
+import {
+  apiFetch,
+  AuthSession,
+  consumeAuthNotice,
+  saveSession,
+} from '@/lib/api';
 import {
   applyDocumentDirection,
   getSavedLocale,
@@ -28,6 +33,21 @@ export default function LoginPage() {
     const savedTheme = getSavedTheme();
     setTheme(savedTheme);
     applyTheme(savedTheme);
+
+    const notice = consumeAuthNotice();
+    if (notice) {
+      setError(notice);
+    } else if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('reason') ===
+        'session_expired'
+    ) {
+      setError(
+        saved === 'ar'
+          ? 'تم إنهاء جلستك (بسبب تحديث الصلاحيات أو تسجيل الخروج). يرجى تسجيل الدخول مجدداً.'
+          : 'Your session has ended due to updated permissions or logout. Please sign in again.',
+      );
+    }
   }, []);
 
   function toggleTheme() {
@@ -256,6 +276,32 @@ export default function LoginPage() {
                   {isAr ? 'وزارة التربية والتعليم' : 'Ministry of Education'}
                 </span>
                 <span className="font-mono text-academic-muted">ministry_officer</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUsername('mgr_0935');
+                  setPassword('Manager123456');
+                }}
+                className="px-2.5 py-1.5 text-[11px] rounded-[4px] border border-academic-border bg-academic-bg hover:bg-academic-selected text-academic-text text-start transition-colors duration-150"
+              >
+                <span className="block font-medium">
+                  {isAr ? 'مدير اختبار' : 'Test Manager'}
+                </span>
+                <span className="font-mono text-academic-muted">mgr_0935</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUsername('emp_0935');
+                  setPassword('123123');
+                }}
+                className="px-2.5 py-1.5 text-[11px] rounded-[4px] border border-academic-border bg-academic-bg hover:bg-academic-selected text-academic-text text-start transition-colors duration-150"
+              >
+                <span className="block font-medium">
+                  {isAr ? 'موظف اختبار' : 'Test Employee'}
+                </span>
+                <span className="font-mono text-academic-muted">emp_0935</span>
               </button>
             </div>
           </div>

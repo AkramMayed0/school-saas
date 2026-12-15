@@ -12,6 +12,10 @@ import {
 } from '@school-saas/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import {
+  notifyUsersRevoked,
+  revokeCustomRoleUsersTx,
+} from '../auth/session-revocation';
 import type { AuditActorContext } from '../custom-fields/custom-fields.service';
 import { CreateCustomRoleDto, UpdateCustomRoleDto } from './dto/custom-roles.dto';
 
@@ -439,6 +443,10 @@ export class CustomRolesService {
         ? sanitizePermissions(dto.permissions)
         : (existing.permissions as string[]);
 
+    const shouldRevokeAffectedUsers =
+      dto.permissions !== undefined || dto.isActive !== undefined;
+    let revokedUserIds: string[] = [];
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const row = await tx.customRole.update({
         where: { id: roleId, schoolId },
@@ -459,6 +467,10 @@ export class CustomRolesService {
         },
       });
 
+      if (shouldRevokeAffectedUsers) {
+        revokedUserIds = await revokeCustomRoleUsersTx(tx, schoolId, roleId);
+      }
+
       await this.auditLog.log(
         {
           schoolId,
@@ -478,6 +490,10 @@ export class CustomRolesService {
 
       return row;
     });
+
+    if (revokedUserIds.length > 0) {
+      notifyUsersRevoked(revokedUserIds);
+    }
 
     return {
       ...updated,
@@ -510,7 +526,10 @@ export class CustomRolesService {
       );
     }
 
+    let revokedUserIds: string[] = [];
+
     await this.prisma.$transaction(async (tx) => {
+      revokedUserIds = await revokeCustomRoleUsersTx(tx, schoolId, roleId);
       await tx.customRole.delete({ where: { id: roleId, schoolId } });
 
       await this.auditLog.log(
@@ -530,6 +549,10 @@ export class CustomRolesService {
         tx,
       );
     });
+
+    if (revokedUserIds.length > 0) {
+      notifyUsersRevoked(revokedUserIds);
+    }
     return { deleted: true, id: roleId };
   }
 }

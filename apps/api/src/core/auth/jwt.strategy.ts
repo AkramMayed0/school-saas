@@ -43,7 +43,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       !user.isActive ||
       (payload.tv ?? 0) !== user.tokenVersion
     ) {
-      throw new UnauthorizedException('Session invalidated or account inactive');
+      throw new UnauthorizedException(
+        'تم إنهاء الجلسة أو تعطيل الحساب، يرجى تسجيل الدخول مجدداً',
+      );
     }
 
     return {

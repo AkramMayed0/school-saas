@@ -15,7 +15,7 @@ import {
   DEFAULT_MINISTRY_PERMISSIONS,
   MinistryPermissions,
 } from '@school-saas/shared';
-import { apiFetch, clearSession, getSession } from '@/lib/api';
+import { apiFetch, getSession, logoutSession } from '@/lib/api';
 import {
   applyDocumentDirection,
   getSavedLocale,
@@ -285,8 +285,9 @@ export default function SuperAdminPage() {
       activeTab={activeTab}
       onSelectTab={setActiveTab}
       onLogout={() => {
-        clearSession();
-        router.push('/login');
+        void logoutSession().finally(() => {
+          router.push('/login');
+        });
       }}
       locale={locale}
       onToggleLocale={toggleLocale}

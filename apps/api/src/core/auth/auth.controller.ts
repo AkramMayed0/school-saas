@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { AuthUserPayload, CurrentUser } from '../decorators/current-user.decorator';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RateLimit, RateLimitGuard } from '../guards/rate-limit.guard';
@@ -43,6 +52,26 @@ export class AuthController {
     @Body() dto: ChangePasswordDto,
   ) {
     return this.authService.changePassword(user.userId, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RateLimitGuard)
+  @RateLimit(20, 60, 'SENSITIVE_WRITE')
+  @HttpCode(HttpStatus.OK)
+  @Post('logout')
+  logout(
+    @CurrentUser() user: AuthUserPayload,
+    @Req()
+    req: {
+      ip?: string;
+      headers?: Record<string, string | string[] | undefined>;
+    },
+  ) {
+    const uaHeader = req.headers?.['user-agent'];
+    const userAgent = Array.isArray(uaHeader) ? uaHeader[0] : uaHeader;
+    return this.authService.logout(user.userId, {
+      ipAddress: req.ip ?? null,
+      userAgent: userAgent ?? null,
+    });
   }
 
   @UseGuards(JwtAuthGuard, RateLimitGuard)

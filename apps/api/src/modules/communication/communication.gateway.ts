@@ -6,9 +6,10 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { JwtService } from '@nestjs/jwt';
-import { Logger } from '@nestjs/common';
+import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
+import { registerSessionRevocationListener } from '../../core/auth/session-revocation';
 import { buildCorsOptions, getJwtSecret } from '../../core/config/security-config';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -35,17 +36,50 @@ const GROUP_ADMIN_ROLES: ReadonlySet<SchoolRole> = new Set([
   namespace: '/ws/communication',
 })
 export class CommunicationGateway
-  implements OnGatewayConnection, OnGatewayDisconnect
+  implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit, OnModuleDestroy
 {
   @WebSocketServer()
   server!: Server;
   private readonly logger = new Logger(CommunicationGateway.name);
   private readonly connectionChecks = new WeakMap<Socket, Promise<void>>();
+  private unsubscribeRevocation?: () => void;
 
   constructor(
     private readonly jwtService: JwtService,
     private readonly prisma: PrismaService,
   ) {}
+
+  onModuleInit() {
+    this.unsubscribeRevocation = registerSessionRevocationListener(
+      (userIds) => this.disconnectUsers(userIds),
+    );
+  }
+
+  onModuleDestroy() {
+    this.unsubscribeRevocation?.();
+    this.unsubscribeRevocation = undefined;
+  }
+
+  async disconnectUsers(userIds: readonly string[]): Promise<void> {
+    if (!this.server || userIds.length === 0) return;
+    const rooms = Array.from(new Set(userIds)).map((id) => `user:${id}`);
+    try {
+      const sockets = await this.server.in(rooms).fetchSockets();
+      for (const socket of sockets) {
+        try {
+          socket.emit('session_revoked', {
+            code: 'SESSION_REVOKED',
+            message: 'تم إنهاء الجلسة، يرجى إعادة تسجيل الدخول',
+          });
+        } catch {
+          // Ignore emit errors on closing sockets
+        }
+        socket.disconnect(true);
+      }
+    } catch {
+      this.logger.warn('Unable to disconnect revoked WebSocket sessions');
+    }
+  }
 
   async handleConnection(client: Socket) {
     const check = this.authenticateConnection(client);
@@ -115,7 +149,7 @@ export class CommunicationGateway
 
   private async getCurrentUserId(client: {
     data: Socket['data'];
-    disconnect(): unknown;
+    disconnect(close?: boolean): unknown;
   }): Promise<string | undefined> {
     const userId = client.data.userId as string | undefined;
     if (!userId) return undefined;
@@ -124,12 +158,31 @@ export class CommunicationGateway
       select: { isActive: true, mustChangePassword: true, tokenVersion: true },
     });
     const expiresAt = client.data.tokenExpiresAt as number | undefined;
-    if (!user?.isActive || user.mustChangePassword
-      || user.tokenVersion !== client.data.tokenVersion
-      || (expiresAt !== undefined && expiresAt * 1000 <= Date.now())) {
-      client.disconnect();
+    if (
+      !user?.isActive ||
+      user.mustChangePassword ||
+      user.tokenVersion !== client.data.tokenVersion ||
+      (expiresAt !== undefined && expiresAt * 1000 <= Date.now())
+    ) {
+      client.disconnect(true);
       return undefined;
     }
+
+    const pinnedSchoolId =
+      typeof client.data.schoolId === 'string' && client.data.schoolId.trim()
+        ? client.data.schoolId.trim()
+        : undefined;
+    if (pinnedSchoolId) {
+      const membership = await this.prisma.schoolMembership.findUnique({
+        where: { userId_schoolId: { userId, schoolId: pinnedSchoolId } },
+        select: { isActive: true, school: { select: { isActive: true } } },
+      });
+      if (!membership?.isActive || !membership.school.isActive) {
+        client.disconnect(true);
+        return undefined;
+      }
+    }
+
     return userId;
   }
 
@@ -149,8 +202,16 @@ export class CommunicationGateway
       );
     }
 
-    const { targetId: conversationId, requestedSchoolId } =
+    const { targetId: conversationId, requestedSchoolId, contextMismatch } =
       this.extractJoinTarget(client, payload, 'conversationId');
+    if (contextMismatch) {
+      return this.denyRoomJoin(
+        client,
+        'join_conversation',
+        'FORBIDDEN',
+        'School context mismatch',
+      );
+    }
     if (!conversationId) {
       return this.denyRoomJoin(
         client,
@@ -221,11 +282,16 @@ export class CommunicationGateway
       );
     }
 
-    const { targetId: groupId, requestedSchoolId } = this.extractJoinTarget(
-      client,
-      payload,
-      'groupId',
-    );
+    const { targetId: groupId, requestedSchoolId, contextMismatch } =
+      this.extractJoinTarget(client, payload, 'groupId');
+    if (contextMismatch) {
+      return this.denyRoomJoin(
+        client,
+        'join_group',
+        'FORBIDDEN',
+        'School context mismatch',
+      );
+    }
     if (!groupId) {
       return this.denyRoomJoin(
         client,
@@ -297,7 +363,11 @@ export class CommunicationGateway
     client: Socket,
     payload: JoinRoomPayload,
     idKey: 'conversationId' | 'groupId',
-  ): { targetId?: string; requestedSchoolId?: string } {
+  ): {
+    targetId?: string;
+    requestedSchoolId?: string;
+    contextMismatch?: boolean;
+  } {
     const handshakeSchoolId =
       typeof client.data.schoolId === 'string' && client.data.schoolId.trim()
         ? client.data.schoolId.trim()
@@ -319,6 +389,13 @@ export class CommunicationGateway
         typeof payload.schoolId === 'string' && payload.schoolId.trim()
           ? payload.schoolId.trim()
           : undefined;
+      if (
+        handshakeSchoolId &&
+        payloadSchoolId &&
+        handshakeSchoolId !== payloadSchoolId
+      ) {
+        return { targetId, requestedSchoolId: handshakeSchoolId, contextMismatch: true };
+      }
       return {
         targetId,
         requestedSchoolId: handshakeSchoolId ?? payloadSchoolId,
@@ -495,17 +572,34 @@ export class CommunicationGateway
       const scope = await loadScope();
       if (!scope) return;
       const decisions = new Map<string, Promise<boolean>>();
-      await Promise.all(sockets.map(async (socket) => {
-        if (socket.data.schoolId && socket.data.schoolId !== scope.schoolId) return;
-        const userId = await this.getCurrentUserId(socket);
-        if (!userId) return;
-        let allowed = decisions.get(userId);
-        if (!allowed) {
-          allowed = scope.allows(userId);
-          decisions.set(userId, allowed);
-        }
-        if (await allowed) socket.emit(event, payload);
-      }));
+      await Promise.all(
+        sockets.map(async (socket) => {
+          if (socket.data.schoolId && socket.data.schoolId !== scope.schoolId) {
+            for (const room of rooms) {
+              if (!room.startsWith('user:')) {
+                socket.leave(room);
+              }
+            }
+            return;
+          }
+          const userId = await this.getCurrentUserId(socket);
+          if (!userId) return;
+          let allowed = decisions.get(userId);
+          if (!allowed) {
+            allowed = scope.allows(userId);
+            decisions.set(userId, allowed);
+          }
+          if (await allowed) {
+            socket.emit(event, payload);
+          } else {
+            for (const room of rooms) {
+              if (!room.startsWith('user:')) {
+                socket.leave(room);
+              }
+            }
+          }
+        }),
+      );
     } catch {
       this.logger.warn(`Unable to deliver authorized ${event} event`);
     }
