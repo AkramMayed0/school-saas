@@ -6,6 +6,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  ValidateIf,
 } from 'class-validator';
 import { GroupType } from '@prisma/client';
 
@@ -81,14 +82,14 @@ export class UpdateGroupMemberPostPermissionDto {
 }
 
 export class UpdateGroupDto {
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
-  @IsOptional()
   name?: string;
 
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
-  @IsOptional()
   description?: string;
 }
 

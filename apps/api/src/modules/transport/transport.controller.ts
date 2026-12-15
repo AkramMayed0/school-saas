@@ -14,7 +14,7 @@ import {
 } from './dto/transport.dto';
 import { TransportService } from './transport.service';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.TRANSPORT)
 @Roles(
   SchoolRole.SCHOOL_ADMIN,

@@ -27,7 +27,7 @@ import {
   UpdateTeacherChatSettingsDto,
 } from './dto/communication.dto';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard, RateLimitGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard, RateLimitGuard)
 @RequireModule(ModuleKey.COMMUNICATION)
 @Roles(
   SchoolRole.SCHOOL_ADMIN,

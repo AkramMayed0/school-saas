@@ -29,7 +29,7 @@ import {
 } from './dto/groups.dto';
 import { GroupsService } from './groups.service';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.GROUPS)
 @Roles(
   SchoolRole.SCHOOL_ADMIN,

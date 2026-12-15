@@ -11,6 +11,7 @@ import {
   UseGuards,
   ValidationPipe,
 } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { NestFactory, Reflector } from '@nestjs/core';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -29,10 +30,14 @@ import { ModuleAccessGuard } from '../src/core/guards/module-access.guard';
 import { RolesGuard, resolveSchoolIdFromRequest } from '../src/core/guards/roles.guard';
 import { TenantsController } from '../src/core/tenants/tenants.controller';
 import { TenantsService } from '../src/core/tenants/tenants.service';
+import { AttendanceController } from '../src/modules/attendance/attendance.controller';
 import { CommunicationController } from '../src/modules/communication/communication.controller';
 import { CommunicationService } from '../src/modules/communication/communication.service';
+import { FinanceController } from '../src/modules/finance/finance.controller';
 import { GroupsController } from '../src/modules/groups/groups.controller';
 import { GroupsService } from '../src/modules/groups/groups.service';
+import { HomeworkController } from '../src/modules/homework/homework.controller';
+import { TransportController } from '../src/modules/transport/transport.controller';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const writeTracker = {
@@ -366,7 +371,23 @@ test('AC-005B-01: PATCH /api/groups/:groupId accepts valid UpdateGroupDto and re
     name: 123,
   });
   assert.equal(wrongTypeName.status, 400);
+  const nullName = await http('PATCH', '/api/groups/grp-1', authHeaders, {
+    name: null,
+  });
+  assert.equal(nullName.status, 400, 'name: null must be rejected with 400');
+  const nullDesc = await http('PATCH', '/api/groups/grp-1', authHeaders, {
+    description: null,
+  });
+  assert.equal(nullDesc.status, 400, 'description: null must be rejected with 400');
   assert.equal(writeTracker.updateGroup, 1);
+
+  // Approved way to clear description: empty string (trimmed to null in GroupsService)
+  const clearDesc = await http('PATCH', '/api/groups/grp-1', authHeaders, {
+    description: '',
+  });
+  assert.equal(clearDesc.status, 200);
+  assert.equal(clearDesc.body.description, '');
+  assert.equal(writeTracker.updateGroup, 2);
 });
 
 test('AC-005B-01: PATCH /api/groups/posts/:postId accepts valid UpdateGroupPostDto and rejects extra/invalid fields with 400 and zero writes', async () => {
@@ -568,6 +589,26 @@ test('AC-005B-02 & AC-005B-05: static audit confirms zero inline/untyped @Body()
     TenantsController,
   ]);
   assert.equal(isAuthOnly, true, 'TenantsController.listModuleCatalog must carry @AuthenticatedOnly()');
+
+  // Verify Guard Ordering across all 6 module controllers: JwtAuthGuard -> RolesGuard -> ModuleAccessGuard
+  for (const ModCtrl of [
+    CommunicationController,
+    GroupsController,
+    HomeworkController,
+    FinanceController,
+    TransportController,
+    AttendanceController,
+  ]) {
+    const guards = Reflect.getMetadata(GUARDS_METADATA, ModCtrl) as unknown[];
+    assert.ok(Array.isArray(guards), `${ModCtrl.name} must declare @UseGuards`);
+    const jwtIdx = guards.indexOf(JwtAuthGuard);
+    const rolesIdx = guards.indexOf(RolesGuard);
+    const modIdx = guards.indexOf(ModuleAccessGuard);
+    assert.ok(
+      jwtIdx >= 0 && rolesIdx > jwtIdx && modIdx > rolesIdx,
+      `${ModCtrl.name} must order guards as JwtAuthGuard -> RolesGuard -> ModuleAccessGuard`,
+    );
+  }
 
   // Verify other metadata constants are wired
   assert.ok(ROLES_KEY && PERMISSIONS_KEY && SUPER_ADMIN_KEY && MINISTRY_KEY);

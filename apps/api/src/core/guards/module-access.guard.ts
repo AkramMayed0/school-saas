@@ -33,7 +33,17 @@ export class ModuleAccessGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest();
-    const schoolId = resolveSchoolIdFromRequest(request);
+    const resolvedSchoolId = resolveSchoolIdFromRequest(request);
+    if (
+      request.schoolId &&
+      resolvedSchoolId &&
+      request.schoolId !== resolvedSchoolId
+    ) {
+      throw new BadRequestException(
+        'Conflicting verified schoolId and request schoolId context',
+      );
+    }
+    const schoolId = request.schoolId || resolvedSchoolId;
 
     if (!schoolId) {
       throw new BadRequestException('Missing x-school-id header or schoolId parameter');
