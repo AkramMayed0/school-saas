@@ -891,7 +891,7 @@ test('Student password reset disconnects active WebSocket and revokes REST sessi
   });
   const stuLogin = await http('POST', '/api/auth/login', undefined, undefined, {
     username: stuProfile.user.username,
-    password: 'Password123!',
+    password: 'TestPass123!',
   });
   assert.equal(stuLogin.status, 201);
   const stuToken = stuLogin.body.accessToken as string;
@@ -928,7 +928,7 @@ test('Disabling a school revokes access and WS for that school without affecting
   });
   const dualLogin = await http('POST', '/api/auth/login', undefined, undefined, {
     username: multiUser.username,
-    password: 'Password123!',
+    password: 'TestPass123!',
   });
   assert.equal(dualLogin.status, 201);
   const dualToken = dualLogin.body.accessToken as string;
