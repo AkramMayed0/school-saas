@@ -347,9 +347,18 @@ export class CommunicationGateway
       );
     }
 
+    const pinned = await this.pinSocketSchoolContext(client, conversation.schoolId);
+    if (!pinned) {
+      return this.denyRoomJoin(
+        client,
+        'join_conversation',
+        'FORBIDDEN',
+        'Socket is already bound to a different school context',
+      );
+    }
+
     const room = `conv:${conversationId}`;
     await client.join(room);
-    this.trackSchoolSocket(conversation.schoolId, client);
     return { ok: true, room };
   }
 
@@ -441,10 +450,35 @@ export class CommunicationGateway
       );
     }
 
+    const pinned = await this.pinSocketSchoolContext(client, group.schoolId);
+    if (!pinned) {
+      return this.denyRoomJoin(
+        client,
+        'join_group',
+        'FORBIDDEN',
+        'Socket is already bound to a different school context',
+      );
+    }
+
     const room = `group:${groupId}`;
     await client.join(room);
-    this.trackSchoolSocket(group.schoolId, client);
     return { ok: true, room };
+  }
+
+  private async pinSocketSchoolContext(client: Socket, schoolId: string): Promise<boolean> {
+    const current =
+      typeof client.data.schoolId === 'string' && client.data.schoolId.trim()
+        ? client.data.schoolId.trim()
+        : undefined;
+    if (current && current !== schoolId) {
+      return false;
+    }
+    if (!current) {
+      client.data.schoolId = schoolId;
+      await client.join(`school:${schoolId}`);
+    }
+    this.trackSchoolSocket(schoolId, client);
+    return true;
   }
 
   private extractJoinTarget(

@@ -1297,3 +1297,54 @@ test('Dying socket during 25ms disconnect window cannot execute room joins or re
   }
 });
 
+test('Real Socket.IO: single socket is pinned to one school context and cannot subscribe to two schools', async () => {
+  const token = await mintUserToken(multiSchoolUserId);
+  const groupA = await prisma.group.create({
+    data: {
+      schoolId: schoolAId,
+      name: `Pin Test Group A ${Date.now()}`,
+      members: { create: { userId: multiSchoolUserId } },
+    },
+  });
+  const groupB = await prisma.group.create({
+    data: {
+      schoolId: schoolBId,
+      name: `Pin Test Group B ${Date.now()}`,
+      members: { create: { userId: multiSchoolUserId } },
+    },
+  });
+
+  // Connect WITHOUT auth.schoolId
+  const conn = await connectRealSocket(token);
+  try {
+    // First join pins the socket to School B
+    const joinB: any = await new Promise((resolve) => {
+      conn.socket.emit('join_group', { groupId: groupB.id }, (ack: unknown) => resolve(ack));
+    });
+    assert.equal(joinB.ok, true);
+
+    // Second join for School A on the SAME socket must be rejected with FORBIDDEN
+    const joinA: any = await new Promise((resolve) => {
+      conn.socket.emit('join_group', { groupId: groupA.id }, (ack: unknown) => resolve(ack));
+    });
+    assert.equal(joinA.ok, false);
+    assert.equal(joinA.code, 'FORBIDDEN');
+
+    // Disabling School A must NOT disconnect the socket pinned to School B
+    const disableRes = await http(
+      'PATCH',
+      `/api/tenants/schools/${schoolAId}/status`,
+      superAdminToken,
+      undefined,
+      { isActive: false },
+    );
+    assert.equal(disableRes.status, 200);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(conn.socket.connected, true);
+  } finally {
+    conn.socket.disconnect();
+    await prisma.school.update({ where: { id: schoolAId }, data: { isActive: true } });
+    await prisma.group.deleteMany({ where: { id: { in: [groupA.id, groupB.id] } } });
+  }
+});
+
