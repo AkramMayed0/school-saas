@@ -23,6 +23,7 @@ import {
   RegisterDeviceTokenDto,
   SendMessageDto,
   StartConversationDto,
+  UpdateMessageDto,
   UpdateTeacherChatSettingsDto,
 } from './dto/communication.dto';
 
@@ -110,7 +111,7 @@ export class CommunicationController {
     @Req() req: { schoolId: string },
     @CurrentUser() user: AuthUserPayload,
     @Param('messageId') messageId: string,
-    @Body() dto: { content: string },
+    @Body() dto: UpdateMessageDto,
   ) {
     return this.communicationService.updateMessage(
       req.schoolId,

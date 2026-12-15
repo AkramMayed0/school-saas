@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
@@ -69,6 +70,30 @@ export class UpdatePostSettingsDto {
 }
 
 export class CreatePostCommentDto {
+  @IsString()
+  @IsNotEmpty()
+  content!: string;
+}
+
+export class UpdateGroupMemberPostPermissionDto {
+  @IsBoolean()
+  canPost!: boolean;
+}
+
+export class UpdateGroupDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @IsOptional()
+  name?: string;
+
+  @IsString()
+  @IsOptional()
+  description?: string;
+}
+
+export class UpdateGroupPostDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
   content!: string;

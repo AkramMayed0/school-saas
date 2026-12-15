@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
-import { SuperAdminOnly } from '../decorators/roles.decorator';
+import { AuthenticatedOnly, SuperAdminOnly } from '../decorators/roles.decorator';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import {
@@ -15,6 +15,7 @@ import { TenantsService } from './tenants.service';
 export class TenantsController {
   constructor(private readonly tenantsService: TenantsService) {}
 
+  @AuthenticatedOnly()
   @Get('modules')
   listModuleCatalog() {
     return this.tenantsService.listModuleCatalog();

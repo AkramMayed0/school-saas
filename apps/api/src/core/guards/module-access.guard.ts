@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { ModuleKey } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { REQUIRED_MODULE_KEY } from '../decorators/require-module.decorator';
+import { resolveSchoolIdFromRequest } from './roles.guard';
 
 /**
  * Enforces SaaS modular feature gating per school (tenant).
@@ -32,10 +33,7 @@ export class ModuleAccessGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest();
-    const schoolId: string | undefined =
-      request.headers['x-school-id'] ||
-      request.params?.schoolId ||
-      request.query?.schoolId;
+    const schoolId = resolveSchoolIdFromRequest(request);
 
     if (!schoolId) {
       throw new BadRequestException('Missing x-school-id header or schoolId parameter');
