@@ -402,8 +402,6 @@ test('7. Migration covers all Prisma models, transfers Enum/JSON/DateTime/FKs, v
         enrollmentType: 'NEW',
         seatBookedPaid: false,
         customFields: { blood_type: 'O+' },
-        createdAt: new Date('2026-01-15T10:00:00.000Z'),
-        updatedAt: new Date('2026-01-15T10:00:00.000Z'),
       },
     ],
   };
