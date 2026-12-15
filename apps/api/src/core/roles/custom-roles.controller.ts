@@ -14,7 +14,7 @@ import { AuthUserPayload, CurrentUser } from '../decorators/current-user.decorat
 import { RequirePermission, Roles } from '../decorators/roles.decorator';
 import { AuditActorContext } from '../custom-fields/custom-fields.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
-import { RateLimitGuard } from '../guards/rate-limit.guard';
+import { RateLimit, RateLimitGuard } from '../guards/rate-limit.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { CustomRolesService } from './custom-roles.service';
 import { CreateCustomRoleDto, UpdateCustomRoleDto } from './dto/custom-roles.dto';
@@ -38,6 +38,7 @@ export class CustomRolesController {
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage', 'staff.view', 'staff.manage')
+  @RateLimit(60, 60, 'SENSITIVE_READ')
   @Get('tree-catalog')
   getCatalog() {
     return this.customRolesService.getCatalog();
@@ -45,6 +46,7 @@ export class CustomRolesController {
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage', 'staff.view', 'staff.manage')
+  @RateLimit(60, 60, 'SENSITIVE_READ')
   @Get()
   listRoles(@Req() req: { schoolId: string }) {
     return this.customRolesService.listRoles(req.schoolId);
@@ -52,6 +54,7 @@ export class CustomRolesController {
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
+  @RateLimit(10, 60, 'SENSITIVE_WRITE')
   @Post('initialize-defaults')
   initializeDefaults(
     @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
@@ -62,6 +65,7 @@ export class CustomRolesController {
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
+  @RateLimit(20, 60, 'SENSITIVE_WRITE')
   @Post()
   createRole(
     @Req() req: { schoolId: string; schoolRoles?: SchoolRole[]; schoolPermissions?: string[]; ip?: string; headers?: Record<string, string> },
@@ -78,6 +82,7 @@ export class CustomRolesController {
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
+  @RateLimit(20, 60, 'SENSITIVE_WRITE')
   @Patch(':id')
   updateRole(
     @Req() req: { schoolId: string; schoolRoles?: SchoolRole[]; schoolPermissions?: string[]; ip?: string; headers?: Record<string, string> },
@@ -96,6 +101,7 @@ export class CustomRolesController {
 
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @RequirePermission('roles.manage')
+  @RateLimit(15, 60, 'SENSITIVE_WRITE')
   @Delete(':id')
   deleteRole(
     @Req() req: { schoolId: string; schoolRoles?: SchoolRole[]; schoolPermissions?: string[]; ip?: string; headers?: Record<string, string> },

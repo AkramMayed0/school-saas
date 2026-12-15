@@ -16,6 +16,7 @@ import { RequireModule } from '../../core/decorators/require-module.decorator';
 import { Roles } from '../../core/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
+import { RateLimit, RateLimitGuard } from '../../core/guards/rate-limit.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { CommunicationService } from './communication.service';
 import {
@@ -25,7 +26,7 @@ import {
   UpdateTeacherChatSettingsDto,
 } from './dto/communication.dto';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard, RateLimitGuard)
 @RequireModule(ModuleKey.COMMUNICATION)
 @Roles(
   SchoolRole.SCHOOL_ADMIN,
@@ -59,6 +60,7 @@ export class CommunicationController {
     return this.communicationService.listConversations(req.schoolId, user.userId);
   }
 
+  @RateLimit(30, 60, 'MESSAGING_WRITE')
   @Post('conversations')
   startConversation(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -86,6 +88,7 @@ export class CommunicationController {
     );
   }
 
+  @RateLimit(30, 60, 'MESSAGING_WRITE')
   @Post('conversations/:conversationId/messages')
   sendMessage(
     @Req() req: { schoolId: string },
@@ -101,6 +104,7 @@ export class CommunicationController {
     );
   }
 
+  @RateLimit(30, 60, 'MESSAGING_WRITE')
   @Patch('messages/:messageId')
   updateMessage(
     @Req() req: { schoolId: string },
@@ -116,6 +120,7 @@ export class CommunicationController {
     );
   }
 
+  @RateLimit(20, 60, 'MESSAGING_WRITE')
   @Delete('messages/:messageId')
   deleteMessage(
     @Req() req: { schoolId: string },
@@ -129,6 +134,7 @@ export class CommunicationController {
     );
   }
 
+  @RateLimit(20, 60, 'MESSAGING_WRITE')
   @Delete('conversations/:conversationId')
   deleteConversation(
     @Req() req: { schoolId: string },
@@ -175,6 +181,7 @@ export class CommunicationController {
     return this.communicationService.markNotificationRead(user.userId, id);
   }
 
+  @RateLimit(20, 60, 'SENSITIVE_WRITE')
   @Post('device-tokens')
   registerDeviceToken(
     @CurrentUser() user: AuthUserPayload,
