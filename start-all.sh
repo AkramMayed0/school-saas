@@ -54,6 +54,7 @@ is_port_in_use() {
 PIDS=()
 SERVICE_NAMES=()
 CLEANED_UP=false
+export START_ALL_SESSION_ID="start-all-$$-$(date +%s)-${RANDOM:-0}"
 
 get_children() {
   local ppid="$1"
@@ -64,16 +65,36 @@ get_children() {
   fi
 }
 
-kill_tree() {
+collect_tree() {
   local pid="$1"
-  local sig="${2:-TERM}"
   local children
   children="$(get_children "$pid")"
   for child in $children; do
-    kill_tree "$child" "$sig"
+    collect_tree "$child"
   done
-  if kill -0 "$pid" 2>/dev/null; then
-    kill "-$sig" "$pid" 2>/dev/null || true
+  TREE_PIDS+=("$pid")
+}
+
+is_owned_by_session() {
+  local pid="$1"
+  if [ -r "/proc/${pid}/environ" ]; then
+    tr '\0' '\n' < "/proc/${pid}/environ" 2>/dev/null | grep -Fxq "START_ALL_SESSION_ID=${START_ALL_SESSION_ID}"
+    return $?
+  fi
+  return 0
+}
+
+find_session_pids() {
+  if [ -d /proc ]; then
+    local env_file p
+    for env_file in /proc/[0-9]*/environ; do
+      [ -r "$env_file" ] || continue
+      if tr '\0' '\n' < "$env_file" 2>/dev/null | grep -Fxq "START_ALL_SESSION_ID=${START_ALL_SESSION_ID}"; then
+        p="${env_file#/proc/}"
+        p="${p%/environ}"
+        [ "$p" != "$$" ] && echo "$p"
+      fi
+    done
   fi
 }
 
@@ -84,12 +105,29 @@ cleanup() {
   CLEANED_UP=true
   echo ""
   echo "Stopping all School SaaS services..."
+  TREE_PIDS=()
   for pid in "${PIDS[@]:-}"; do
-    kill_tree "$pid" "TERM"
+    collect_tree "$pid"
   done
+  for pid in $(find_session_pids); do
+    TREE_PIDS+=("$pid")
+  done
+
+  for pid in "${TREE_PIDS[@]:-}"; do
+    if kill -0 "$pid" 2>/dev/null && is_owned_by_session "$pid"; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+
   sleep 1
-  for pid in "${PIDS[@]:-}"; do
-    kill_tree "$pid" "KILL"
+
+  for pid in $(find_session_pids); do
+    TREE_PIDS+=("$pid")
+  done
+  for pid in "${TREE_PIDS[@]:-}"; do
+    if kill -0 "$pid" 2>/dev/null && is_owned_by_session "$pid"; then
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
   done
   wait 2>/dev/null || true
   echo "All services stopped."

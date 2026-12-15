@@ -178,6 +178,64 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   });
 }
 
+test('start-all.sh: kills stubborn grandchild ignoring SIGTERM even after parent exits on TERM', async () => {
+  const bash = requireBash();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'start-all-stubborn-'));
+  const binDir = path.join(tmpDir, 'bin');
+  fs.mkdirSync(binDir);
+  const grandchildPidFile = path.join(tmpDir, 'stubborn-gc.pid');
+  const grandchildPath = path.join(tmpDir, 'stubborn-gc.sh');
+
+  // Grandchild traps SIGTERM (refuses to exit on TERM) so only KILL phase can stop it
+  fs.writeFileSync(
+    grandchildPath,
+    '#!/usr/bin/env bash\ntrap "" TERM\nwhile true; do sleep 0.2; done\n',
+    { mode: 0o755 },
+  );
+
+  const fakePnpm = path.join(binDir, 'pnpm');
+  const gcPidPosix = grandchildPidFile.replace(/\\/g, '/');
+  fs.writeFileSync(
+    fakePnpm,
+    [
+      '#!/usr/bin/env bash',
+      'if [ "$1" = "dev:api" ]; then',
+      `  bash "${grandchildPath.replace(/\\/g, '/')}" &`,
+      `  echo $! > "${gcPidPosix}"`,
+      '  trap "exit 0" TERM',
+      '  while true; do sleep 0.1; done',
+      'fi',
+      'if [ "$1" = "dev:admin" ]; then',
+      `  for _ in $(seq 1 60); do [ -f "${gcPidPosix}" ] && break; sleep 0.05; done`,
+      '  exit 43',
+      'fi',
+      'while true; do sleep 0.2; done',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+
+  const env = { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}` };
+  const res = spawnSync(bash, [scriptPath, '--no-app'], {
+    env,
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+
+  try {
+    assert.notEqual(res.status, 0);
+    assert.equal(fs.existsSync(grandchildPidFile), true, 'stubborn-gc.pid must exist');
+    const gcPid = Number(fs.readFileSync(grandchildPidFile, 'utf8').trim());
+    assert.ok(Number.isFinite(gcPid));
+    assert.equal(
+      isPidAlive(gcPid),
+      false,
+      'Stubborn grandchild ignoring SIGTERM must still be killed after parent exits',
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('start-all.sh: warns explicitly instead of silently skipping when no port-check tools exist', () => {
   const bash = requireBash();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'start-all-notools-'));
