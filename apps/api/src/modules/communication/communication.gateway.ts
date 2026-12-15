@@ -10,6 +10,7 @@ import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import {
+  nextSocketAuthSeq,
   registerSchoolRevocationListener,
   registerSessionRevocationListener,
 } from '../../core/auth/session-revocation';
@@ -59,7 +60,7 @@ export class CommunicationGateway
       (userIds) => this.disconnectUsers(userIds),
     );
     this.unsubscribeSchoolRevocation = registerSchoolRevocationListener(
-      (schoolId) => this.disconnectSchoolSessions(schoolId),
+      (schoolId, maxAuthSeq) => this.disconnectSchoolSessions(schoolId, maxAuthSeq),
     );
   }
 
@@ -79,9 +80,10 @@ export class CommunicationGateway
     set.add(client);
   }
 
-  async disconnectSchoolSessions(schoolId: string): Promise<void> {
+  async disconnectSchoolSessions(schoolId: string, maxAuthSeq?: number): Promise<void> {
     if (!schoolId) return;
-    const targets = new Set<any>(this.schoolSockets.get(schoolId) ?? []);
+    const tracked = this.schoolSockets.get(schoolId);
+    const targets = new Set<any>(tracked ?? []);
     if (this.server) {
       try {
         const fetched = await this.server.in(`school:${schoolId}`).fetchSockets();
@@ -91,6 +93,24 @@ export class CommunicationGateway
       }
     }
     for (const socket of targets) {
+      if (
+        maxAuthSeq !== undefined &&
+        typeof socket.data?.authSeq === 'number' &&
+        socket.data.authSeq > maxAuthSeq
+      ) {
+        continue;
+      }
+      if (socket.data) {
+        socket.data.revoked = true;
+      }
+      if (typeof socket.leave === 'function') {
+        try {
+          socket.leave(`school:${schoolId}`);
+        } catch {
+          // Ignore room leave errors
+        }
+      }
+      tracked?.delete(socket);
       try {
         socket.emit('school_disabled', {
           schoolId,
@@ -106,7 +126,9 @@ export class CommunicationGateway
         socket.disconnect(true);
       }
     }
-    this.schoolSockets.delete(schoolId);
+    if (tracked && tracked.size === 0) {
+      this.schoolSockets.delete(schoolId);
+    }
   }
 
   async disconnectUsers(userIds: readonly string[]): Promise<void> {
@@ -115,6 +137,9 @@ export class CommunicationGateway
     try {
       const sockets = await this.server.in(rooms).fetchSockets();
       for (const socket of sockets) {
+        if (socket.data) {
+          socket.data.revoked = true;
+        }
         try {
           socket.emit('session_revoked', {
             code: 'SESSION_REVOKED',
@@ -141,6 +166,7 @@ export class CommunicationGateway
   }
 
   private async authenticateConnection(client: Socket) {
+    client.data.authSeq = nextSocketAuthSeq();
     try {
       const token =
         (client.handshake.auth?.token as string) ||
@@ -210,6 +236,7 @@ export class CommunicationGateway
     data: Socket['data'];
     disconnect(close?: boolean): unknown;
   }): Promise<string | undefined> {
+    if (client.data.revoked) return undefined;
     const userId = client.data.userId as string | undefined;
     if (!userId) return undefined;
     const user = await this.prisma.user.findUnique({
@@ -635,6 +662,9 @@ export class CommunicationGateway
       const decisions = new Map<string, Promise<boolean>>();
       await Promise.all(
         sockets.map(async (socket) => {
+          if (socket.data.revoked) {
+            return;
+          }
           if (socket.data.schoolId && socket.data.schoolId !== scope.schoolId) {
             for (const room of rooms) {
               if (!room.startsWith('user:')) {

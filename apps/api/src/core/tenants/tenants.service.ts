@@ -5,6 +5,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import {
+  nextSocketAuthSeq,
   notifySchoolDisabled,
   notifyUsersRevoked,
   revokeUserSessionsTx,
@@ -127,7 +128,8 @@ export class TenantsService {
     if (!actor?.actorUserId) {
       throw new BadRequestException('Audit actor context is required');
     }
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { row: updated, disableSeq } = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
       const existing = await tx.school.findUnique({ where: { id: schoolId } });
       if (!existing) {
         throw new NotFoundException('School not found');
@@ -155,11 +157,14 @@ export class TenantsService {
         tx,
       );
 
-      return row;
+      return {
+        row,
+        disableSeq: !row.isActive ? nextSocketAuthSeq() : undefined,
+      };
     });
 
-    if (!isActive) {
-      notifySchoolDisabled(schoolId);
+    if (!updated.isActive) {
+      notifySchoolDisabled(schoolId, disableSeq);
     }
 
     return updated;

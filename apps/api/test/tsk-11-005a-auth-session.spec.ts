@@ -1189,3 +1189,111 @@ test('TenantsService.updateSchoolStatus rolls back isActive change if AuditLog w
   }
 });
 
+test('Concurrent disable & re-enable preserves AuditLog before/after consistency and does not drop post-reenable sockets', async () => {
+  const { notifySchoolDisabled } = await import('../src/core/auth/session-revocation');
+  const token = await mintUserToken(multiSchoolUserId);
+  const preConn = await connectRealSocket(token, schoolAId);
+
+  const beforeMarker = new Date(Date.now() - 10);
+  try {
+    const [rDisable, rEnable] = await Promise.all([
+      http('PATCH', `/api/tenants/schools/${schoolAId}/status`, superAdminToken, undefined, {
+        isActive: false,
+      }),
+      http('PATCH', `/api/tenants/schools/${schoolAId}/status`, superAdminToken, undefined, {
+        isActive: true,
+      }),
+    ]);
+    assert.equal(rDisable.status, 200);
+    assert.equal(rEnable.status, 200);
+
+    // Ensure schoolA ends active for subsequent connection test
+    await http('PATCH', `/api/tenants/schools/${schoolAId}/status`, superAdminToken, undefined, {
+      isActive: true,
+    });
+
+    const logs = await prisma.auditLog.findMany({
+      where: {
+        schoolId: schoolAId,
+        entityType: 'School',
+        entityId: schoolAId,
+        action: { in: ['SCHOOL_DISABLED', 'SCHOOL_ENABLED'] },
+        createdAt: { gte: beforeMarker },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    assert.ok(logs.length >= 2);
+    // Every consecutive pair in the serialized FOR UPDATE chain must have next.before === prev.after
+    for (let i = 1; i < logs.length; i += 1) {
+      const prevAfter = (logs[i - 1].metadata as any).after.isActive;
+      const nextBefore = (logs[i].metadata as any).before.isActive;
+      assert.equal(
+        nextBefore,
+        prevAfter,
+        `AuditLog chain broken at index ${i}: prev.after=${prevAfter}, next.before=${nextBefore}`,
+      );
+    }
+
+    // Connect a new valid socket AFTER re-enable, then replay an older disableSeq:
+    // the newly-connected socket must NOT be disconnected by the 25ms timer.
+    const postConn = await connectRealSocket(token, schoolAId);
+    try {
+      const staleSeq = (preConn.socket as any).authSeq ?? 0;
+      notifySchoolDisabled(schoolAId, staleSeq);
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(
+        postConn.socket.connected,
+        true,
+        'Valid socket connected after school re-enable must not be disconnected by older 25ms timer',
+      );
+    } finally {
+      postConn.socket.disconnect();
+    }
+  } finally {
+    preConn.socket.disconnect();
+    await prisma.school.update({ where: { id: schoolAId }, data: { isActive: true } });
+  }
+});
+
+test('Dying socket during 25ms disconnect window cannot execute room joins or receive broadcast data, and School B stays isolated', async () => {
+  const token = await mintUserToken(multiSchoolUserId);
+  const connA = await connectRealSocket(token, schoolAId);
+  const connB = await connectRealSocket(token, schoolBId);
+  const receivedOnB: unknown[] = [];
+  connB.socket.on('notification', (p: unknown) => receivedOnB.push(p));
+
+  try {
+    // Verify a socket marked revoked cannot join a group or receive notifications during 25ms window
+    const fakeRevoked = makeFakeSocket(multiSchoolUserId);
+    fakeRevoked.data.schoolId = schoolBId;
+    fakeRevoked.data.revoked = true;
+    const joinAck = await gateway.handleJoinGroup(fakeRevoked as any, 'nonexistent-group');
+    assert.equal(joinAck.ok, false);
+    assert.equal((joinAck as any).code, 'UNAUTHORIZED');
+
+    // Disable School A: School A disconnects, School B stays connected and still receives School B notifications
+    const disableRes = await http(
+      'PATCH',
+      `/api/tenants/schools/${schoolAId}/status`,
+      superAdminToken,
+      undefined,
+      { isActive: false },
+    );
+    assert.equal(disableRes.status, 200);
+    await connA.disconnected;
+    assert.equal(connB.socket.connected, true);
+
+    await gateway.emitNotification(multiSchoolUserId, {
+      id: 'notif-b-1',
+      schoolId: schoolBId,
+      title: 'School B Active',
+    } as any);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(receivedOnB.length, 1);
+  } finally {
+    connA.socket.disconnect();
+    connB.socket.disconnect();
+    await prisma.school.update({ where: { id: schoolAId }, data: { isActive: true } });
+  }
+});
+
