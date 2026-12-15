@@ -33,6 +33,7 @@ import {
   revokeUserSessionsTx,
 } from '../auth/session-revocation';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { findMatchingStudentIdsByArabicSearch } from '../common/arabic-search.util';
 import { serializeCsv } from '../common/csv.util';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -1553,7 +1554,7 @@ export class SchoolAdminService {
       return { schoolId, id: '__forbidden_none__' };
     }
 
-    const filteredIds = query?.filters?.length
+    let filteredIds = query?.filters?.length
       ? await this.customFieldsService.filterStudentIdsByCustomFields(
           schoolId,
           schoolRoles,
@@ -1564,6 +1565,21 @@ export class SchoolAdminService {
       : null;
 
     const search = query?.search?.trim();
+    let searchIds: string[] | null = null;
+    if (search) {
+      searchIds = await findMatchingStudentIdsByArabicSearch(
+        this.prisma,
+        schoolId,
+        search,
+      );
+      if (filteredIds !== null) {
+        const searchSet = new Set(searchIds);
+        filteredIds = filteredIds.filter((id) => searchSet.has(id));
+      } else {
+        filteredIds = searchIds;
+      }
+    }
+
     return {
       schoolId,
       ...(scopedRoomIds !== null
@@ -1578,15 +1594,6 @@ export class SchoolAdminService {
             ...(query?.status ? { status: query.status } : {}),
           }),
       ...(filteredIds !== null ? { id: { in: filteredIds } } : {}),
-      ...(search
-        ? {
-            OR: [
-              { academicCode: { contains: search, mode: 'insensitive' } },
-              { user: { fullName: { contains: search, mode: 'insensitive' } } },
-              { user: { username: { contains: search, mode: 'insensitive' } } },
-            ],
-          }
-        : {}),
     };
   }
 

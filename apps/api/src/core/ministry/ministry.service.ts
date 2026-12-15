@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { Prisma, StudentStatus } from '@prisma/client';
 import { MinistryPermissions, normalizeMinistryPermissions } from '@school-saas/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { findMatchingStudentIdsByArabicSearch } from '../common/arabic-search.util';
 import { AuthUserPayload } from '../decorators/current-user.decorator';
 
 @Injectable()
@@ -219,12 +220,12 @@ export class MinistryService {
 
     const q = query.q?.trim();
     if (q) {
-      where.OR = [
-        { academicCode: { contains: q, mode: 'insensitive' } },
-        { enrollmentNumber: { contains: q, mode: 'insensitive' } },
-        { user: { fullName: { contains: q, mode: 'insensitive' } } },
-        { user: { username: { contains: q, mode: 'insensitive' } } },
-      ];
+      const matchedIds = await findMatchingStudentIdsByArabicSearch(
+        this.prisma,
+        query.schoolId?.trim() || null,
+        q,
+      );
+      where.id = { in: matchedIds };
     }
 
     const [total, items] = await Promise.all([
