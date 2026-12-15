@@ -15,8 +15,13 @@ import {
 } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { NestFactory, Reflector } from '@nestjs/core';
+import { JwtModule, JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
+import { SchoolRole } from '@prisma/client';
 import { AuthController } from '../src/core/auth/auth.controller';
 import { AuthService } from '../src/core/auth/auth.service';
+import { JwtStrategy } from '../src/core/auth/jwt.strategy';
+import { getJwtSecret } from '../src/core/config/security-config';
 import { JwtAuthGuard } from '../src/core/guards/jwt-auth.guard';
 import {
   InMemoryRateLimitStore,
@@ -31,8 +36,10 @@ import {
 import { RateLimitModule } from '../src/core/guards/rate-limit.module';
 import { RolesGuard } from '../src/core/guards/roles.guard';
 import { CustomRolesController } from '../src/core/roles/custom-roles.controller';
+import { CustomRolesService } from '../src/core/roles/custom-roles.service';
 import { SchoolAdminController } from '../src/core/school-admin/school-admin.controller';
 import { CommunicationController } from '../src/modules/communication/communication.controller';
+import { PrismaService } from '../src/prisma/prisma.service';
 
 @Injectable()
 class FakeAuthGuard implements CanActivate {
@@ -147,11 +154,67 @@ const stubAuthService = {
   getMe: async (userId: string) => ({ userId }),
 };
 
+let jwtDbLookupCount = 0;
+
+const mockPrismaService = {
+  user: {
+    findUnique: async ({ where }: any) => {
+      jwtDbLookupCount += 1;
+      if (where.id === 'jwt-user-a' || where.id === 'jwt-user-b') {
+        return {
+          id: where.id,
+          username: where.id,
+          fullName: where.id,
+          isSuperAdmin: false,
+          isMinistryAdmin: false,
+          ministryPermissions: [],
+          isActive: true,
+          mustChangePassword: false,
+          tokenVersion: 1,
+        };
+      }
+      return null;
+    },
+  },
+  schoolMembership: {
+    findUnique: async ({ where }: any) => {
+      const { userId, schoolId } = where.userId_schoolId;
+      if (
+        (userId === 'jwt-user-a' && (schoolId === 'school-A' || schoolId === 'school-B')) ||
+        (userId === 'jwt-user-b' && schoolId === 'school-A')
+      ) {
+        return {
+          id: `mem-${userId}-${schoolId}`,
+          isActive: true,
+          school: { isActive: true },
+          roles: [{ role: SchoolRole.SCHOOL_ADMIN }],
+          customRoles: [],
+        };
+      }
+      return null;
+    },
+  },
+};
+
+const stubCustomRolesService = {
+  listRoles: async (schoolId: string) => [{ id: 'r1', schoolId, name: 'Admin' }],
+};
+
 @Module({
-  imports: [RateLimitModule, FeatureAModule, FeatureBModule],
-  controllers: [AuthController, RateLimitTestController],
+  imports: [
+    RateLimitModule,
+    FeatureAModule,
+    FeatureBModule,
+    PassportModule.register({ defaultStrategy: 'jwt' }),
+    JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '1h' } }),
+  ],
+  controllers: [AuthController, CustomRolesController, RateLimitTestController],
   providers: [
+    { provide: PrismaService, useValue: mockPrismaService },
     { provide: AuthService, useValue: stubAuthService },
+    { provide: CustomRolesService, useValue: stubCustomRolesService },
+    JwtStrategy,
+    RolesGuard,
     FakeAuthGuard,
   ],
 })
@@ -160,6 +223,8 @@ class RateLimitTestAppModule {}
 let app: INestApplication;
 let baseUrl = '';
 let rateLimitGuard: RateLimitGuard;
+let jwtUserAToken = '';
+let jwtUserBToken = '';
 
 async function http(
   method: string,
@@ -198,6 +263,21 @@ before(async () => {
   const port = typeof addr === 'object' && addr ? addr.port : 0;
   baseUrl = `http://127.0.0.1:${port}`;
   rateLimitGuard = app.get(RateLimitGuard);
+  const jwtService = app.get(JwtService);
+  jwtUserAToken = jwtService.sign({
+    sub: 'jwt-user-a',
+    username: 'jwt-user-a',
+    fullName: 'User A',
+    isSuperAdmin: false,
+    tv: 1,
+  });
+  jwtUserBToken = jwtService.sign({
+    sub: 'jwt-user-b',
+    username: 'jwt-user-b',
+    fullName: 'User B',
+    isSuperAdmin: false,
+    tv: 1,
+  });
 });
 
 after(async () => {
@@ -498,9 +578,13 @@ test('Unified Store: all NestJS feature modules share one process-wide RateLimit
   assert.equal(rootStore.size, 0);
 
   assert.equal((await http('GET', '/api/feature-a/ping')).status, 200);
-  assert.equal(rootStore.size, 1);
+  const sizeAfterA = rootStore.size;
+  assert.ok(sizeAfterA >= 1);
   assert.equal((await http('GET', '/api/feature-b/ping')).status, 200);
-  assert.equal(rootStore.size, 2, 'Counters from both feature modules must live in the same unified store');
+  assert.ok(
+    rootStore.size > sizeAfterA,
+    'Counters from both feature modules must live in the same unified store',
+  );
 });
 
 test('AC-005C-03 (Global Default Policy): unannotated routes receive DEFAULT_API policy and support rollback flag', async () => {
@@ -676,11 +760,166 @@ test('AC-005C-02 (TRUST_PROXY=2 with short chain): fails closed to socket remote
   }
 });
 
-test('InMemoryRateLimitStore: bounds bucket growth at MAX_BUCKETS and evicts expired/oldest entries', () => {
+test('InMemoryRateLimitStore: preserves active unexpired counters at MAX_BUCKETS without resetting quota early', () => {
   const store = new InMemoryRateLimitStore();
   const baseNow = 1_000_000;
-  for (let i = 0; i < MAX_BUCKETS + 50; i++) {
-    store.increment(`k:${i}`, 60_000, baseNow);
+
+  // Fill active bucket to 2 requests
+  store.increment('victim:active:bucket', 60_000, baseNow);
+  const activeEntry = store.increment('victim:active:bucket', 60_000, baseNow);
+  assert.equal(activeEntry.count, 2);
+
+  // Flood store past MAX_BUCKETS with distinct keys in the same active window
+  for (let i = 0; i < MAX_BUCKETS + 200; i++) {
+    store.increment(`flood:${i}`, 60_000, baseNow);
   }
-  assert.ok(store.size <= MAX_BUCKETS, `Store size (${store.size}) must stay bounded at <= ${MAX_BUCKETS}`);
+
+  // Memory remains bounded (<= MAX_BUCKETS + 1 overflow bucket) AND active counter is NEVER evicted
+  assert.ok(store.size <= MAX_BUCKETS + 1, `Store size (${store.size}) must stay bounded`);
+  assert.equal(store.hasActiveKey('victim:active:bucket', baseNow), true);
+  const nextVictimHit = store.increment('victim:active:bucket', 60_000, baseNow + 100);
+  assert.equal(nextVictimHit.count, 3, 'Active bucket must NOT be reset before TTL expires');
+});
+
+test('Pre-Auth IP Gate: blocks 401/403 floods with 429 before DB lookup without double-counting valid JWT traffic', async () => {
+  const prevPreAuthLimit = process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT;
+  const prevSensitiveReadLimit = process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT;
+  process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT = '3';
+  process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT = '2';
+  rateLimitGuard.resetStore();
+  jwtDbLookupCount = 0;
+
+  try {
+    // 3 unauthenticated requests fail with 401 from JwtAuthGuard
+    for (let i = 0; i < 3; i++) {
+      const res = await http('GET', '/api/auth/me');
+      assert.equal(res.status, 401);
+    }
+    // 4th unauthenticated request is blocked with 429 BEFORE JwtAuthGuard/RolesGuard runs
+    const lookupsBefore429 = jwtDbLookupCount;
+    const blocked = await http('GET', '/api/auth/me');
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers.get('retry-after')) >= 1);
+    assert.equal(jwtDbLookupCount, lookupsBefore429, 'Pre-auth 429 must short-circuit before DB lookup');
+
+    // Reset and verify legitimate JWT request is NOT double-counted against SENSITIVE_READ (limit=2)
+    rateLimitGuard.resetStore();
+    const ok1 = await http('GET', '/api/auth/me', { Authorization: `Bearer ${jwtUserAToken}` });
+    const ok2 = await http('GET', '/api/auth/me', { Authorization: `Bearer ${jwtUserAToken}` });
+    const over = await http('GET', '/api/auth/me', { Authorization: `Bearer ${jwtUserAToken}` });
+    assert.equal(ok1.status, 200);
+    assert.equal(ok1.headers.get('x-ratelimit-remaining'), '1');
+    assert.equal(ok2.status, 200);
+    assert.equal(ok2.headers.get('x-ratelimit-remaining'), '0');
+    assert.equal(over.status, 429);
+  } finally {
+    if (prevPreAuthLimit === undefined) delete process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT;
+    else process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT = prevPreAuthLimit;
+    if (prevSensitiveReadLimit === undefined) delete process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT;
+    else process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT = prevSensitiveReadLimit;
+  }
+});
+
+test('Real JWT + RolesGuard Regression: isolates users on same school NAT IP, isolates schools, and handles concurrent requests', async () => {
+  const prevSensitiveReadLimit = process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT;
+  const prevPreAuthLimit = process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT;
+  process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT = '2';
+  process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT = '50';
+  rateLimitGuard.resetStore();
+
+  try {
+    // User A exhausts quota on GET /api/roles for school-A
+    const a1 = await http('GET', '/api/roles', {
+      Authorization: `Bearer ${jwtUserAToken}`,
+      'x-school-id': 'school-A',
+    });
+    const a2 = await http('GET', '/api/roles', {
+      Authorization: `Bearer ${jwtUserAToken}`,
+      'x-school-id': 'school-A',
+    });
+    const a3 = await http('GET', '/api/roles', {
+      Authorization: `Bearer ${jwtUserAToken}`,
+      'x-school-id': 'school-A',
+    });
+    assert.equal(a1.status, 200);
+    assert.equal(a2.status, 200);
+    assert.equal(a3.status, 429);
+
+    // Same User A in school-B has an independent tenant bucket
+    const aSchoolB = await http('GET', '/api/roles', {
+      Authorization: `Bearer ${jwtUserAToken}`,
+      'x-school-id': 'school-B',
+    });
+    assert.equal(aSchoolB.status, 200, 'Different verified schoolId must have independent bucket');
+
+    // User B on the exact same school-A and same loopback NAT IP keeps full quota (concurrent burst)
+    const concurrentB = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        http('GET', '/api/roles', {
+          Authorization: `Bearer ${jwtUserBToken}`,
+          'x-school-id': 'school-A',
+        }),
+      ),
+    );
+    const b200 = concurrentB.filter((r) => r.status === 200).length;
+    const b429 = concurrentB.filter((r) => r.status === 429).length;
+    assert.equal(b200, 2, 'User B must get full 2-request quota concurrently on same NAT IP');
+    assert.equal(b429, 2, 'User B excess concurrent requests must return 429');
+  } finally {
+    if (prevSensitiveReadLimit === undefined) delete process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT;
+    else process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT = prevSensitiveReadLimit;
+    if (prevPreAuthLimit === undefined) delete process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT;
+    else process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT = prevPreAuthLimit;
+  }
+});
+
+test('AC-005C-02 (TRUSTED_PROXY_IPS & IP Validation): direct untrusted peer and malformed X-Forwarded-For fail closed', async () => {
+  const prevLimit = process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT;
+  const prevTrust = process.env.TRUST_PROXY;
+  const prevTrustedIps = process.env.TRUSTED_PROXY_IPS;
+  process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT = '2';
+  process.env.TRUST_PROXY = 'true';
+  rateLimitGuard.resetStore();
+
+  try {
+    // 1. Direct connection from 127.0.0.1 when TRUSTED_PROXY_IPS only trusts 10.0.0.10 -> ignores X-Forwarded-For
+    process.env.TRUSTED_PROXY_IPS = '10.0.0.10';
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': '198.51.100.1' })).status,
+      201,
+    );
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': '198.51.100.2' })).status,
+      201,
+    );
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': '198.51.100.3' })).status,
+      429,
+      'Untrusted peer must not spoof X-Forwarded-For even when TRUST_PROXY=true',
+    );
+
+    // 2. Trusted peer (127.0.0.1) with malformed X-Forwarded-For fails closed to direct IP
+    rateLimitGuard.resetStore();
+    process.env.TRUSTED_PROXY_IPS = '127.0.0.1,::1';
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': 'not-an-ip-1' })).status,
+      201,
+    );
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': 'not-an-ip-2' })).status,
+      201,
+    );
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': 'not-an-ip-3' })).status,
+      429,
+      'Malformed X-Forwarded-For must fail closed to socket remoteAddress',
+    );
+  } finally {
+    if (prevLimit === undefined) delete process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT;
+    else process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT = prevLimit;
+    if (prevTrust === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = prevTrust;
+    if (prevTrustedIps === undefined) delete process.env.TRUSTED_PROXY_IPS;
+    else process.env.TRUSTED_PROXY_IPS = prevTrustedIps;
+  }
 });

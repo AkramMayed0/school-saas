@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
+import { isIP } from 'node:net';
 import { Observable } from 'rxjs';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
@@ -45,6 +46,7 @@ export type RateLimitProfile =
   | 'SENSITIVE_READ'
   | 'MESSAGING_WRITE'
   | 'EXPORT_IMPORT'
+  | 'PRE_AUTH_IP'
   | 'DEFAULT_API';
 
 export interface RateLimitConfig {
@@ -60,6 +62,7 @@ export const RATE_LIMIT_POLICIES: Record<RateLimitProfile, RateLimitConfig> = {
   SENSITIVE_READ: { limit: 60, ttlSeconds: 60, profile: 'SENSITIVE_READ' },
   MESSAGING_WRITE: { limit: 30, ttlSeconds: 60, profile: 'MESSAGING_WRITE' },
   EXPORT_IMPORT: { limit: 20, ttlSeconds: 60, profile: 'EXPORT_IMPORT' },
+  PRE_AUTH_IP: { limit: 300, ttlSeconds: 60, profile: 'PRE_AUTH_IP' },
   DEFAULT_API: { limit: 120, ttlSeconds: 60, profile: 'DEFAULT_API' },
 };
 
@@ -93,24 +96,45 @@ export interface RateLimitStore {
 export const MAX_BUCKETS = 10_000;
 const PRUNE_THRESHOLD = 1_000;
 const MAX_TRUSTED_PROXY_HOPS = 10;
+const OVERFLOW_BUCKET_KEY = '__RATE_LIMIT_OVERFLOW__';
 
 export class InMemoryRateLimitStore implements RateLimitStore {
   private readonly buckets = new Map<string, BucketEntry>();
 
   increment(key: string, ttlMs: number, now: number): BucketEntry {
     const existing = this.buckets.get(key);
-    if (!existing || existing.resetAt <= now) {
-      if (this.buckets.has(key)) {
-        this.buckets.delete(key);
-      }
-      this.pruneIfNeeded(now);
-      const entry: BucketEntry = { count: 1, resetAt: now + ttlMs };
-      this.buckets.set(key, entry);
-      return entry;
+    if (existing && existing.resetAt > now) {
+      existing.count += 1;
+      return existing;
     }
 
-    existing.count += 1;
-    return existing;
+    if (existing) {
+      this.buckets.delete(key);
+    }
+
+    this.pruneExpired(now);
+
+    // Never evict active unexpired counters when MAX_BUCKETS is reached;
+    // preserve all active buckets and route overflow keys to a bounded saturation bucket.
+    if (this.buckets.size >= MAX_BUCKETS) {
+      const overflow = this.buckets.get(OVERFLOW_BUCKET_KEY);
+      if (overflow && overflow.resetAt > now) {
+        overflow.count += 1;
+        return overflow;
+      }
+      const saturated: BucketEntry = { count: 1, resetAt: now + ttlMs };
+      this.buckets.set(OVERFLOW_BUCKET_KEY, saturated);
+      return saturated;
+    }
+
+    const entry: BucketEntry = { count: 1, resetAt: now + ttlMs };
+    this.buckets.set(key, entry);
+    return entry;
+  }
+
+  hasActiveKey(key: string, now = Date.now()): boolean {
+    const entry = this.buckets.get(key);
+    return Boolean(entry && entry.resetAt > now);
   }
 
   reset(): void {
@@ -121,7 +145,7 @@ export class InMemoryRateLimitStore implements RateLimitStore {
     return this.buckets.size;
   }
 
-  private pruneIfNeeded(now: number): void {
+  private pruneExpired(now: number): void {
     if (this.buckets.size < PRUNE_THRESHOLD) {
       return;
     }
@@ -130,13 +154,6 @@ export class InMemoryRateLimitStore implements RateLimitStore {
       if (v.resetAt <= now) {
         this.buckets.delete(k);
       }
-    }
-
-    // Hard cap: evict oldest inserted entries if still above MAX_BUCKETS
-    while (this.buckets.size >= MAX_BUCKETS) {
-      const oldestKey = this.buckets.keys().next().value;
-      if (oldestKey === undefined) break;
-      this.buckets.delete(oldestKey);
     }
   }
 }
@@ -150,6 +167,7 @@ export class InMemoryRateLimitStore implements RateLimitStore {
 export const DEFAULT_RATE_LIMIT_STORE = new InMemoryRateLimitStore();
 
 const RATE_LIMIT_EXECUTED = Symbol('rate_limit_executed');
+const PRE_AUTH_RATE_LIMIT_EXECUTED = Symbol('pre_auth_rate_limit_executed');
 
 interface RateLimitRequest {
   method?: string;
@@ -163,6 +181,7 @@ interface RateLimitRequest {
   headers?: Record<string, string | string[] | undefined>;
   socket?: { remoteAddress?: string };
   [RATE_LIMIT_EXECUTED]?: boolean;
+  [PRE_AUTH_RATE_LIMIT_EXECUTED]?: boolean;
 }
 
 function parsePositiveIntEnv(name: string): number | undefined {
@@ -196,6 +215,15 @@ function normalizeIp(ip: string): string {
     return normalized.slice(7);
   }
   return normalized;
+}
+
+function parseTrustedProxyIps(raw = process.env.TRUSTED_PROXY_IPS): Set<string> | null {
+  if (!raw || !raw.trim()) return null;
+  const ips = raw
+    .split(',')
+    .map((entry) => normalizeIp(entry))
+    .filter((entry) => entry.length > 0 && isIP(entry) !== 0);
+  return ips.length > 0 ? new Set(ips) : null;
 }
 
 /**
@@ -283,6 +311,53 @@ export class RateLimitGuard implements CanActivate {
     return true;
   }
 
+  /**
+   * Pre-auth IP-only gate executed by GlobalRateLimitGuard before JwtAuthGuard/RolesGuard
+   * on authenticated routes. Stops unauthenticated/unauthorized 401/403 floods before DB
+   * lookups without double-counting against the post-auth per-user policy and without
+   * colliding with legitimate users behind a shared school NAT IP.
+   */
+  enforcePreAuthIpGate(context: ExecutionContext): boolean {
+    if (process.env.RATE_LIMIT_PRE_AUTH_ENABLED === 'false') {
+      return true;
+    }
+    const req = context.switchToHttp().getRequest<RateLimitRequest>();
+    if (!req || req[PRE_AUTH_RATE_LIMIT_EXECUTED]) {
+      return true;
+    }
+
+    req[PRE_AUTH_RATE_LIMIT_EXECUTED] = true;
+    const config = this.applyEnvOverrides(RATE_LIMIT_POLICIES.PRE_AUTH_IP);
+    const res = context.switchToHttp().getResponse();
+    const now = Date.now();
+
+    const ip = this.resolveClientIp(req);
+    const routePath = this.resolveRoutePath(req);
+    const method = String(req.method || 'GET').toUpperCase();
+    const key = `PRE_AUTH:${method}:${routePath}:${ip}`;
+    const entry = this.store.increment(key, config.ttlSeconds * 1000, now);
+
+    if (entry.count > config.limit) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      if (res && typeof res.setHeader === 'function') {
+        res.setHeader('X-RateLimit-Limit', String(config.limit));
+        res.setHeader('X-RateLimit-Remaining', '0');
+        res.setHeader('X-RateLimit-Reset', String(Math.ceil(entry.resetAt / 1000)));
+        res.setHeader('Retry-After', String(retryAfterSec));
+      }
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          message: 'Too many requests. Please try again later.',
+          retryAfterSeconds: retryAfterSec,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    return true;
+  }
+
   getStore(): RateLimitStore {
     return this.store;
   }
@@ -324,6 +399,12 @@ export class RateLimitGuard implements CanActivate {
     };
   }
 
+  private resolveRoutePath(req: RateLimitRequest): string {
+    return req.route?.path
+      ? `${req.baseUrl || ''}${req.route.path}`
+      : String(req.path || req.url || '/').split('?')[0];
+  }
+
   private buildBucketKey(req: RateLimitRequest): string {
     const userId = req.user?.userId ? String(req.user.userId) : 'anon';
     // SECURITY: Never read untrusted req.headers['x-school-id'] here.
@@ -334,9 +415,7 @@ export class RateLimitGuard implements CanActivate {
         ? 'public'
         : 'global';
     const ip = this.resolveClientIp(req);
-    const routePath = req.route?.path
-      ? `${req.baseUrl || ''}${req.route.path}`
-      : String(req.path || req.url || '/').split('?')[0];
+    const routePath = this.resolveRoutePath(req);
     const method = String(req.method || 'GET').toUpperCase();
     return `${method}:${routePath}:${userId}:${schoolId}:${ip}`;
   }
@@ -381,8 +460,16 @@ export class RateLimitGuard implements CanActivate {
   }
 
   private resolveClientIp(req: RateLimitRequest): string {
+    const directIp = normalizeIp(req.socket?.remoteAddress || req.ip || 'unknown');
     const hops = parseTrustedProxyHops(process.env.TRUST_PROXY);
     if (hops > 0) {
+      const trustedProxies = parseTrustedProxyIps(process.env.TRUSTED_PROXY_IPS);
+      // If TRUSTED_PROXY_IPS is configured, only trust X-Forwarded-For when the
+      // direct TCP peer (socket.remoteAddress) is an explicitly trusted proxy.
+      if (trustedProxies && !trustedProxies.has(directIp)) {
+        return directIp;
+      }
+
       const forwarded = req.headers?.['x-forwarded-for'];
       const raw = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
       if (raw) {
@@ -390,25 +477,26 @@ export class RateLimitGuard implements CanActivate {
           .split(',')
           .map((part) => normalizeIp(part))
           .filter(Boolean);
-        // Only trust X-Forwarded-For when at least `hops` proxies appended entries;
-        // if fewer entries exist than configured hops, fail closed to socket remoteAddress.
+        // Only trust X-Forwarded-For when at least `hops` proxies appended entries
+        // and the selected client IP is a valid IPv4/IPv6 address; otherwise fail closed.
         if (chain.length >= hops) {
-          // Select client IP by counting trusted proxy hops from the RIGHT so
-          // attacker-injected entries on the left cannot spoof client identity.
-          const idx = chain.length - hops;
-          return chain[idx];
+          const candidate = chain[chain.length - hops];
+          if (isIP(candidate) !== 0) {
+            return candidate;
+          }
         }
       }
     }
-    return normalizeIp(req.socket?.remoteAddress || req.ip || 'unknown');
+    return directIp;
   }
 }
 
 /**
  * Global pre-auth guard registered as APP_GUARD in RateLimitModule.
- * - Enforces rate limits immediately on public routes that do not declare RateLimitGuard.
- * - Defers routes that explicitly declare RateLimitGuard or an auth guard (JwtAuthGuard)
- *   so rate limiting runs after authentication populates req.user and verified req.schoolId.
+ * - Enforces route policy immediately on public routes that do not declare RateLimitGuard.
+ * - For authenticated or explicitly-guarded routes, enforces the pre-auth IP gate
+ *   (PRE_AUTH_IP) to stop 401/403 floods before JwtAuthGuard/RolesGuard, then defers
+ *   the route's per-user/per-school policy until auth guards populate req.user/req.schoolId.
  * Kept separate from RateLimitGuard so standalone @UseGuards(RateLimitGuard) never fails open.
  */
 @Injectable()
@@ -423,7 +511,7 @@ export class GlobalRateLimitGuard implements CanActivate {
       this.rateLimitGuard.isExplicitlyAttached(context) ||
       this.rateLimitGuard.hasAuthGuard(context)
     ) {
-      return true;
+      return this.rateLimitGuard.enforcePreAuthIpGate(context);
     }
     return this.rateLimitGuard.enforce(context);
   }
