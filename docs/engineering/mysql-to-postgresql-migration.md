@@ -22,7 +22,7 @@
   ```
 
 ### Memory Usage & Isolation Boundaries
-- **Memory Limits:** Inserts are batched at `DEFAULT_BATCH_SIZE = 250` rows per SQL statement (`O(batchSize * avgRowBytes)` per insert batch). Because `migrateMysqlToPostgres` loads each table's rows into memory for pre-commit SHA-256 content verification (`O(maxTableRows * avgRowBytes)`), run with `NODE_OPTIONS="--max-old-space-size=4096"` if any single table exceeds ~500k rows.
+- **Memory Limits:** Inserts are batched at `DEFAULT_BATCH_SIZE = 250` rows per SQL statement (`O(batchSize * avgRowBytes)` per insert batch). Because `migrateMysqlToPostgres` preloads source tables into memory (`sourceRowsByTable`) for pre-commit SHA-256 content verification (`O(totalRowsAcrossAllTables * avgRowBytes)`), run with `NODE_OPTIONS="--max-old-space-size=4096"` for large datasets (e.g., >500k total rows).
 - **Advisory Lock Isolation Level:** `enforce_ci_user_username()` and `enforce_ci_school_identifiers()` use `pg_advisory_xact_lock` and are verified under PostgreSQL's default **`READ COMMITTED`** isolation level. Snapshot isolation (`REPEATABLE READ` / `SERIALIZABLE`) cannot observe post-snapshot commits from triggers and is not supported for concurrent `User`/`School` writes without DB-level expression indexes.
 
 ## 3. Integrity Verification

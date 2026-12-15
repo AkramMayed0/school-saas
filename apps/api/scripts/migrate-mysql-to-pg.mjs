@@ -18,10 +18,10 @@ export const MIGRATION_TABLE_ORDER = [
   'SchoolMembership',
   'SchoolMembershipRole',
   'SchoolMembershipCustomRole',
-  'SupervisorScope',
   'AcademicYear',
   'Grade',
   'Classroom',
+  'SupervisorScope',
   'Subject',
   'TeacherSubjectAssignment',
   'TimetableSlot',
@@ -169,7 +169,13 @@ export function canonicalizeValueForColumn(val, colMeta) {
     return d.toISOString();
   }
 
-  if (dataType === 'integer' || dataType === 'smallint' || dataType === 'double precision' || dataType === 'real') {
+  if (
+    dataType === 'integer' ||
+    dataType === 'smallint' ||
+    dataType === 'double precision' ||
+    dataType === 'real' ||
+    dataType === 'numeric'
+  ) {
     return Number(val);
   }
 
