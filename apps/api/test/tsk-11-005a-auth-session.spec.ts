@@ -1069,7 +1069,7 @@ test('Real Socket.IO: student password reset disconnects live socket, blocks rec
   });
   const stuToken = await mintUserToken(stuProfile.user.id);
 
-  const conn = await connectRealSocket(stuToken, schoolAId);
+  const conn = await connectRealSocket(stuToken);
   try {
     const resetRes = await http(
       'POST',
@@ -1084,7 +1084,7 @@ test('Real Socket.IO: student password reset disconnects live socket, blocks rec
     assert.equal((await http('GET', '/api/auth/me', stuToken)).status, 401);
 
     // Reconnect attempt with revoked token must fail
-    await assert.rejects(() => connectRealSocket(stuToken, schoolAId));
+    await assert.rejects(() => connectRealSocket(stuToken));
   } finally {
     conn.socket.disconnect();
   }
