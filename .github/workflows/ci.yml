@@ -138,9 +138,7 @@ jobs:
         run: |
           npm install --prefix /tmp/rehearsal-deps --no-save mysql2
           node - <<'EOF'
-          const { createRequire } = require('node:module');
-          const req = createRequire(__filename);
-          const mysql = req('/tmp/rehearsal-deps/node_modules/mysql2/promise');
+          const mysql = require('/tmp/rehearsal-deps/node_modules/mysql2/promise');
           (async () => {
             const conn = await mysql.createConnection(process.env.SOURCE_MYSQL_URL);
             const now = new Date('2026-02-01T12:30:00.000Z');
