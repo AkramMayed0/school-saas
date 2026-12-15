@@ -90,13 +90,17 @@ test('start-all.sh: cleans up multi-level descendant trees when a child service 
   );
 
   const fakePnpm = path.join(binDir, 'pnpm');
+  const gcPidPosix = grandchildPidFile.replace(/\\/g, '/');
   fs.writeFileSync(
     fakePnpm,
     [
       '#!/usr/bin/env bash',
-      'if [ "$1" = "dev:api" ]; then exit 42; fi',
+      `if [ "$1" = "dev:api" ]; then`,
+      `  for _ in $(seq 1 60); do [ -f "${gcPidPosix}" ] && break; sleep 0.05; done`,
+      '  exit 42',
+      'fi',
       `bash "${grandchildPath.replace(/\\/g, '/')}" &`,
-      `echo $! > "${grandchildPidFile.replace(/\\/g, '/')}"`,
+      `echo $! > "${gcPidPosix}"`,
       'wait',
     ].join('\n'),
     { mode: 0o755 },
@@ -112,11 +116,10 @@ test('start-all.sh: cleans up multi-level descendant trees when a child service 
   assert.notEqual(res.status, 0);
   assert.ok(res.stderr.includes('exited unexpectedly'));
 
-  if (fs.existsSync(grandchildPidFile)) {
-    const gcPid = Number(fs.readFileSync(grandchildPidFile, 'utf8').trim());
-    assert.ok(Number.isFinite(gcPid));
-    assert.equal(isPidAlive(gcPid), false, 'Multi-level grandchild must be terminated');
-  }
+  assert.equal(fs.existsSync(grandchildPidFile), true, 'grandchild.pid must be created');
+  const gcPid = Number(fs.readFileSync(grandchildPidFile, 'utf8').trim());
+  assert.ok(Number.isFinite(gcPid));
+  assert.equal(isPidAlive(gcPid), false, 'Multi-level grandchild must be terminated');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
