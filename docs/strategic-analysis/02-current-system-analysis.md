@@ -26,7 +26,7 @@ flowchart TB
     end
 
     subgraph DB["قاعدة البيانات"]
-        MySQL[("MySQL 8\n32 جدولاً / نموذجاً")]
+        PostgreSQL[("PostgreSQL\n32 جدولاً / نموذجاً")]
     end
 
     AdminWeb -->|"REST HTTP + JWT + x-school-id"| NestAPI
@@ -38,12 +38,12 @@ flowchart TB
     NestAPI -.-> SharedPkg
     NestAPI --> PrismaORM
     WSGateway --> PrismaORM
-    PrismaORM --> MySQL
+    PrismaORM --> PostgreSQL
 ```
 
 ### مكونات المستودع الرئيسية
 1. **الخادم الخلفي (`apps/api`):**
-   - مبني بإطار `NestJS 11` و`Prisma 6` فوق قاعدة بيانات `MySQL`.
+   - مبني بإطار `NestJS 11` و`Prisma 6` فوق قاعدة بيانات `PostgreSQL`.
    - يخدم واجهات برمجية (`REST API`) تحت البادئة `/api` مع تفعيل `ValidationPipe` (`whitelist: true, forbidNonWhitelisted: true`) ([main.ts](../../apps/api/src/main.ts)).
    - يضم بوابة اتصال لحظي (`CommunicationGateway`) عبر `Socket.IO` تحت المسار `/ws/communication` ([communication.gateway.ts](../../apps/api/src/modules/communication/communication.gateway.ts)).
 2. **لوحة الإدارة والوزارة (`apps/admin-web`):**
@@ -77,7 +77,7 @@ flowchart TB
 ### الملاحظات الجوهرية في بنية قاعدة البيانات
 - **[حقيقة مثبتة]** **لا يوجد جدول للإدارات التعليمية / المديريات / المناطق (`District` / `Directorate`)**: نموذج `School` مرتبط مباشرة بالمنصة ولا يحمل `districtId` أو `regionId` أو تسلسلاً هرمياً فوق المدرسة.
 - **[حقيقة مثبتة]** **غياب جدول `Exam` أو `Assessment` مستقل**: جدول `ExamGrade` يخزن `subjectName` و`term` كنصوص حرة (`String`) دون ربط بجدول `Subject` أو `AcademicYear` أو `Classroom` كمفاتيح أجنبية (`Foreign Keys`).
-- **[حقيقة مثبتة]** **حفظ الإعدادات في حقول `Json`**: إعدادات الدرجات (`gradingConfig`)، القبول (`enrollmentConfig`)، سياسة الطلاب (`studentPolicyConfig`)، وصلاحيات الأدوار المخصصة (`permissions`) والوزارة (`ministryPermissions`) مخزنة كـ `Json` في MySQL.
+- **[حقيقة مثبتة]** **حفظ الإعدادات في حقول `Json`**: إعدادات الدرجات (`gradingConfig`)، القبول (`enrollmentConfig`)، سياسة الطلاب (`studentPolicyConfig`)، وصلاحيات الأدوار المخصصة (`permissions`) والوزارة (`ministryPermissions`) مخزنة كـ `Json` في PostgreSQL.
 
 ---
 

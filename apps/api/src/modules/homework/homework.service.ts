@@ -93,7 +93,7 @@ export class HomeworkService {
       throw new BadRequestException('Audit actor context is required');
     }
     return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT id FROM School WHERE id = ${schoolId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
       const school = await tx.school.findUnique({
         where: { id: schoolId },
         select: { gradingConfig: true },

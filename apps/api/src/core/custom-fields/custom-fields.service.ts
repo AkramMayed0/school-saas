@@ -1462,14 +1462,13 @@ export class CustomFieldsService {
     key: string,
   ): Promise<number> {
     if (!/^[a-z0-9_]{2,50}$/.test(key)) return 0;
-    const jsonPath = `$.${key}`;
     const rows = await this.prisma.$queryRaw<Array<{ cnt: bigint }>>`
       SELECT COUNT(*) AS cnt
-      FROM StudentProfile
-      WHERE schoolId = ${schoolId}
-        AND customFields IS NOT NULL
-        AND JSON_EXTRACT(customFields, ${jsonPath}) IS NOT NULL
-        AND JSON_TYPE(JSON_EXTRACT(customFields, ${jsonPath})) != 'NULL'
+      FROM "StudentProfile"
+      WHERE "schoolId" = ${schoolId}
+        AND "customFields" IS NOT NULL
+        AND ("customFields" -> ${key}) IS NOT NULL
+        AND jsonb_typeof("customFields" -> ${key}) != 'null'
     `;
     return Number(rows[0]?.cnt ?? 0);
   }
@@ -1712,14 +1711,14 @@ export class CustomFieldsService {
     const defMap = new Map(definitions.map((d) => [d.key, d]));
 
     const conditions: Prisma.Sql[] = [
-      Prisma.sql`schoolId = ${schoolId}`,
+      Prisma.sql`"schoolId" = ${schoolId}`,
     ];
     if (classroomIds?.length) {
-      conditions.push(Prisma.sql`classroomId IN (${Prisma.join(classroomIds)})`);
+      conditions.push(Prisma.sql`"classroomId" IN (${Prisma.join(classroomIds)})`);
     } else if (classroomIds !== null) {
       conditions.push(Prisma.sql`1 = 0`);
     }
-    if (status) conditions.push(Prisma.sql`status = ${status}`);
+    if (status) conditions.push(Prisma.sql`status::text = ${status}`);
 
     for (const f of filters) {
       const key = typeof f?.fieldKey === 'string' ? f.fieldKey.trim() : '';
@@ -1733,15 +1732,16 @@ export class CustomFieldsService {
         throw new BadRequestException('Invalid or unavailable filter field');
       }
 
-      const jsonPath = `$.${def.key}`;
+      const fieldKey = def.key;
       const op = f.operator;
-      const jsonValue = Prisma.sql`JSON_EXTRACT(customFields, ${jsonPath})`;
+      const jsonValue = Prisma.sql`("customFields" -> ${fieldKey})`;
+      const jsonText = Prisma.sql`("customFields" ->> ${fieldKey})`;
 
       if (op === 'isEmpty' || op === 'isNotEmpty') {
         const missing = Prisma.sql`(${jsonValue} IS NULL
-          OR JSON_TYPE(${jsonValue}) = 'NULL'
-          OR JSON_UNQUOTE(${jsonValue}) = ''
-          ${def.isRequired ? Prisma.sql`OR (JSON_TYPE(${jsonValue}) = 'ARRAY' AND JSON_LENGTH(${jsonValue}) = 0)` : Prisma.empty})`;
+          OR jsonb_typeof(${jsonValue}) = 'null'
+          OR ${jsonText} = ''
+          ${def.isRequired ? Prisma.sql`OR (CASE WHEN jsonb_typeof(${jsonValue}) = 'array' THEN jsonb_array_length(${jsonValue}) = 0 ELSE FALSE END)` : Prisma.empty})`;
         conditions.push(op === 'isEmpty' ? missing : Prisma.sql`NOT ${missing}`);
         continue;
       }
@@ -1757,8 +1757,8 @@ export class CustomFieldsService {
         if (!Number.isFinite(num)) {
           throw new BadRequestException('Numeric filter value required');
         }
-        conditions.push(Prisma.sql`JSON_TYPE(${jsonValue}) IN ('INTEGER', 'DOUBLE', 'DECIMAL')`);
-        const expr = Prisma.sql`CAST(JSON_UNQUOTE(${jsonValue}) AS DECIMAL(30,10))`;
+        conditions.push(Prisma.sql`jsonb_typeof(${jsonValue}) = 'number'`);
+        const expr = Prisma.sql`(CASE WHEN jsonb_typeof(${jsonValue}) = 'number' THEN CAST(${jsonText} AS NUMERIC) END)`;
         if (op === 'eq') conditions.push(Prisma.sql`${expr} = ${num}`);
         if (op === 'gt') conditions.push(Prisma.sql`${expr} > ${num}`);
         if (op === 'gte') conditions.push(Prisma.sql`${expr} >= ${num}`);
@@ -1778,8 +1778,8 @@ export class CustomFieldsService {
           throw new BadRequestException('Boolean filter value required');
         }
         conditions.push(
-          Prisma.sql`JSON_TYPE(${jsonValue}) = 'BOOLEAN'
-            AND JSON_UNQUOTE(${jsonValue}) = ${String(boolVal)}`,
+          Prisma.sql`jsonb_typeof(${jsonValue}) = 'boolean'
+            AND ${jsonText} = ${String(boolVal)}`,
         );
         continue;
       }
@@ -1794,12 +1794,11 @@ export class CustomFieldsService {
           || date.toISOString().slice(0, 10) !== s) {
           throw new BadRequestException('Date filter value must be YYYY-MM-DD');
         }
-        const expr = Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(customFields, ${jsonPath}))`;
-        if (op === 'eq') conditions.push(Prisma.sql`${expr} = ${s}`);
-        if (op === 'gt') conditions.push(Prisma.sql`${expr} > ${s}`);
-        if (op === 'gte') conditions.push(Prisma.sql`${expr} >= ${s}`);
-        if (op === 'lt') conditions.push(Prisma.sql`${expr} < ${s}`);
-        if (op === 'lte') conditions.push(Prisma.sql`${expr} <= ${s}`);
+        if (op === 'eq') conditions.push(Prisma.sql`${jsonText} = ${s}`);
+        if (op === 'gt') conditions.push(Prisma.sql`${jsonText} > ${s}`);
+        if (op === 'gte') conditions.push(Prisma.sql`${jsonText} >= ${s}`);
+        if (op === 'lt') conditions.push(Prisma.sql`${jsonText} < ${s}`);
+        if (op === 'lte') conditions.push(Prisma.sql`${jsonText} <= ${s}`);
         continue;
       }
 
@@ -1819,9 +1818,11 @@ export class CustomFieldsService {
         }
         const orClauses = vals.map(
           (v) =>
-            Prisma.sql`JSON_CONTAINS(JSON_EXTRACT(customFields, ${jsonPath}), ${JSON.stringify(v)})`,
+            Prisma.sql`(${jsonValue} @> ${JSON.stringify([v])}::jsonb)`,
         );
-        conditions.push(Prisma.sql`(${Prisma.join(orClauses, ' OR ')})`);
+        conditions.push(
+          Prisma.sql`(jsonb_typeof(${jsonValue}) = 'array' AND (${Prisma.join(orClauses, ' OR ')}))`,
+        );
         continue;
       }
 
@@ -1833,7 +1834,7 @@ export class CustomFieldsService {
             throw new BadRequestException('Invalid filter option list');
           }
           conditions.push(
-            Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(customFields, ${jsonPath})) IN (${Prisma.join(vals)})`,
+            Prisma.sql`${jsonText} IN (${Prisma.join(vals)})`,
           );
           continue;
         }
@@ -1845,7 +1846,7 @@ export class CustomFieldsService {
           throw new BadRequestException('Invalid filter option');
         }
         conditions.push(
-          Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(customFields, ${jsonPath})) = ${s}`,
+          Prisma.sql`${jsonText} = ${s}`,
         );
         continue;
       }
@@ -1857,12 +1858,12 @@ export class CustomFieldsService {
       }
       if (op === 'eq') {
         conditions.push(
-          Prisma.sql`JSON_UNQUOTE(JSON_EXTRACT(customFields, ${jsonPath})) = ${s}`,
+          Prisma.sql`${jsonText} = ${s}`,
         );
       } else if (op === 'contains') {
         const likePattern = `%${s.replace(/[%_\\]/g, '\\$&')}%`;
         conditions.push(
-          Prisma.sql`LOWER(JSON_UNQUOTE(JSON_EXTRACT(customFields, ${jsonPath}))) LIKE LOWER(${likePattern})`,
+          Prisma.sql`${jsonText} ILIKE ${likePattern}`,
         );
       } else {
         throw new BadRequestException(
@@ -1873,7 +1874,7 @@ export class CustomFieldsService {
 
     const maxMatches = 10_000;
     const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM StudentProfile WHERE ${Prisma.join(conditions, ' AND ')}
+      SELECT id FROM "StudentProfile" WHERE ${Prisma.join(conditions, ' AND ')}
       LIMIT ${maxMatches + 1}
     `;
     if (rows.length > maxMatches) {

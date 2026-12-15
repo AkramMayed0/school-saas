@@ -1,2 +1,2 @@
-ALTER TABLE `Classroom`
-  ADD COLUMN `capacity` INTEGER NULL;
+-- AlterTable
+ALTER TABLE "Classroom" ADD COLUMN "capacity" INTEGER;

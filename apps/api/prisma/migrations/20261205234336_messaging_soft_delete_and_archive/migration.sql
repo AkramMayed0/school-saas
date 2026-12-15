@@ -1,6 +1,6 @@
 -- AlterTable
-ALTER TABLE `ConversationParticipant` ADD COLUMN `archivedAt` DATETIME(3) NULL,
-    ADD COLUMN `clearedAt` DATETIME(3) NULL;
+ALTER TABLE "ConversationParticipant" ADD COLUMN "archivedAt" TIMESTAMP(3),
+ADD COLUMN "clearedAt" TIMESTAMP(3);
 
 -- AlterTable
-ALTER TABLE `DirectMessage` ADD COLUMN `deletedAt` DATETIME(3) NULL;
+ALTER TABLE "DirectMessage" ADD COLUMN "deletedAt" TIMESTAMP(3);

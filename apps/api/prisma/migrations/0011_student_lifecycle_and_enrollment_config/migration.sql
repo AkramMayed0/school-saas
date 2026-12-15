@@ -1,21 +1,24 @@
+-- AlterEnum
+ALTER TYPE "StudentStatus" ADD VALUE IF NOT EXISTS 'PROVISIONAL';
+ALTER TYPE "StudentStatus" ADD VALUE IF NOT EXISTS 'UNCONFIRMED';
+ALTER TYPE "StudentStatus" ADD VALUE IF NOT EXISTS 'CONFIRMED';
+ALTER TYPE "StudentStatus" ADD VALUE IF NOT EXISTS 'INACTIVE';
+ALTER TYPE "StudentStatus" ADD VALUE IF NOT EXISTS 'ARCHIVED';
+
 -- AlterTable: School enrollmentConfig
-ALTER TABLE `School` ADD COLUMN `enrollmentConfig` JSON NULL;
+ALTER TABLE "School" ADD COLUMN "enrollmentConfig" JSONB;
 
 -- AlterTable: StudentProfile lifecycle & follow-up fields
-ALTER TABLE `StudentProfile`
-  MODIFY COLUMN `status` ENUM('PROVISIONAL', 'UNCONFIRMED', 'CONFIRMED', 'ACTIVE', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'ARCHIVED') NOT NULL DEFAULT 'ACTIVE',
-  ADD COLUMN `exitReason` VARCHAR(191) NULL,
-  ADD COLUMN `responsiveness` VARCHAR(191) NULL,
-  ADD COLUMN `certificateCollected` BOOLEAN NOT NULL DEFAULT false,
-  ADD COLUMN `statusNote` TEXT NULL;
+ALTER TABLE "StudentProfile" ADD COLUMN "exitReason" TEXT,
+ADD COLUMN "responsiveness" TEXT,
+ADD COLUMN "certificateCollected" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "statusNote" TEXT;
 
 -- AlterTable: StudentEnrollment lifecycle & follow-up fields
-ALTER TABLE `StudentEnrollment`
-  MODIFY COLUMN `status` ENUM('PROVISIONAL', 'UNCONFIRMED', 'CONFIRMED', 'ACTIVE', 'INACTIVE', 'GRADUATED', 'TRANSFERRED', 'ARCHIVED') NOT NULL DEFAULT 'ACTIVE',
-  ADD COLUMN `exitReason` VARCHAR(191) NULL,
-  ADD COLUMN `responsiveness` VARCHAR(191) NULL,
-  ADD COLUMN `certificateCollected` BOOLEAN NOT NULL DEFAULT false,
-  ADD COLUMN `statusNote` TEXT NULL,
-  ADD COLUMN `confirmedAt` DATETIME(3) NULL,
-  ADD COLUMN `activatedAt` DATETIME(3) NULL,
-  ADD COLUMN `archivedAt` DATETIME(3) NULL;
+ALTER TABLE "StudentEnrollment" ADD COLUMN "exitReason" TEXT,
+ADD COLUMN "responsiveness" TEXT,
+ADD COLUMN "certificateCollected" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "statusNote" TEXT,
+ADD COLUMN "confirmedAt" TIMESTAMP(3),
+ADD COLUMN "activatedAt" TIMESTAMP(3),
+ADD COLUMN "archivedAt" TIMESTAMP(3);

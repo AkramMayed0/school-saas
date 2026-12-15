@@ -171,7 +171,7 @@ export class CustomRolesService {
     const run = async (
       tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
     ) => {
-      await tx.$executeRaw`SELECT id FROM School WHERE id = ${schoolId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
       const existingCount = await tx.customRole.count({
         where: { schoolId },
       });

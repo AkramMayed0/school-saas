@@ -653,7 +653,7 @@ export class SchoolAdminService {
       throw new BadRequestException('Audit actor context is required');
     }
     return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT id FROM School WHERE id = ${schoolId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
       const school = await tx.school.findUnique({
         where: { id: schoolId },
         select: { enrollmentConfig: true },
@@ -1575,9 +1575,9 @@ export class SchoolAdminService {
       ...(search
         ? {
             OR: [
-              { academicCode: { contains: search } },
-              { user: { fullName: { contains: search } } },
-              { user: { username: { contains: search } } },
+              { academicCode: { contains: search, mode: 'insensitive' } },
+              { user: { fullName: { contains: search, mode: 'insensitive' } } },
+              { user: { username: { contains: search, mode: 'insensitive' } } },
             ],
           }
         : {}),
@@ -1890,7 +1890,7 @@ export class SchoolAdminService {
           studentPhone: string | null;
           guardianPhone: string | null;
         }>
-      >`SELECT id, userId, version, customFields, birthDate, district, address, studentPhone, guardianPhone FROM StudentProfile WHERE id = ${studentProfileId} AND schoolId = ${schoolId} FOR UPDATE`;
+      >`SELECT id, "userId", version, "customFields", "birthDate", district, address, "studentPhone", "guardianPhone" FROM "StudentProfile" WHERE id = ${studentProfileId} AND "schoolId" = ${schoolId} FOR UPDATE`;
 
       const profile = lockedRows[0];
       if (!profile) {
@@ -3126,7 +3126,7 @@ export class SchoolAdminService {
       throw new BadRequestException('Audit actor context is required');
     }
     return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT id FROM School WHERE id = ${schoolId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
       const school = await tx.school.findUnique({
         where: { id: schoolId },
         select: { studentPolicyConfig: true },
