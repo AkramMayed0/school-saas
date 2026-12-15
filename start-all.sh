@@ -26,32 +26,54 @@ if ! command -v pnpm >/dev/null 2>&1; then
   exit 1
 fi
 
+PORT_CHECK_WARNED=false
+
 is_port_in_use() {
   local port="$1"
   if command -v ss >/dev/null 2>&1; then
     ss -tln 2>/dev/null | grep -qE ":${port}(\b|$)"
     return $?
   elif command -v lsof >/dev/null 2>&1; then
-    lsof -ti "tcp:${port}" >/dev/null 2>&1
+    lsof -nP -iTCP:"${port}" -sTCP:LISTEN -t >/dev/null 2>&1
     return $?
   elif command -v nc >/dev/null 2>&1; then
     nc -z 127.0.0.1 "$port" >/dev/null 2>&1
     return $?
+  elif command -v node >/dev/null 2>&1; then
+    node -e "const net=require('net');const s=net.createConnection({host:'127.0.0.1',port:${port}});s.on('connect',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),500);" 2>/dev/null
+    return $?
   fi
-  return 1
+
+  if [ "$PORT_CHECK_WARNED" = false ]; then
+    echo "[WARNING] No port-checking tool (ss, lsof, nc, or node) is available; cannot verify ports 3000/3001/5432." >&2
+    PORT_CHECK_WARNED=true
+  fi
+  return 2
 }
 
 PIDS=()
 SERVICE_NAMES=()
 CLEANED_UP=false
 
-terminate_tree() {
-  local pid="$1"
-  if command -v pkill >/dev/null 2>&1; then
-    pkill -TERM -P "$pid" 2>/dev/null || true
+get_children() {
+  local ppid="$1"
+  if command -v pgrep >/dev/null 2>&1; then
+    pgrep -P "$ppid" 2>/dev/null || true
+  elif command -v ps >/dev/null 2>&1; then
+    ps -eo pid=,ppid= 2>/dev/null | awk -v p="$ppid" '$2 == p {print $1}' || true
   fi
+}
+
+kill_tree() {
+  local pid="$1"
+  local sig="${2:-TERM}"
+  local children
+  children="$(get_children "$pid")"
+  for child in $children; do
+    kill_tree "$child" "$sig"
+  done
   if kill -0 "$pid" 2>/dev/null; then
-    kill -TERM "$pid" 2>/dev/null || true
+    kill "-$sig" "$pid" 2>/dev/null || true
   fi
 }
 
@@ -63,16 +85,11 @@ cleanup() {
   echo ""
   echo "Stopping all School SaaS services..."
   for pid in "${PIDS[@]:-}"; do
-    terminate_tree "$pid"
+    kill_tree "$pid" "TERM"
   done
   sleep 1
   for pid in "${PIDS[@]:-}"; do
-    if command -v pkill >/dev/null 2>&1; then
-      pkill -KILL -P "$pid" 2>/dev/null || true
-    fi
-    if kill -0 "$pid" 2>/dev/null; then
-      kill -KILL "$pid" 2>/dev/null || true
-    fi
+    kill_tree "$pid" "KILL"
   done
   wait 2>/dev/null || true
   echo "All services stopped."
@@ -85,15 +102,27 @@ echo "=========================================="
 
 # Fail fast if required ports are already occupied (never kill unrelated processes)
 for port in 3000 3001; do
-  if is_port_in_use "$port"; then
+  set +e
+  is_port_in_use "$port"
+  port_rc=$?
+  set -e
+  if [ "$port_rc" -eq 0 ]; then
     echo "[ERROR] Port ${port} is already in use. Stop the existing process before running start-all.sh." >&2
     exit 1
   fi
 done
 
+set +e
+pg_ready=1
 if command -v pg_isready >/dev/null 2>&1 && pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
-  echo "[1/4] PostgreSQL is running on port 5432."
-elif is_port_in_use 5432; then
+  pg_ready=0
+else
+  is_port_in_use 5432
+  pg_ready=$?
+fi
+set -e
+
+if [ "$pg_ready" -eq 0 ]; then
   echo "[1/4] PostgreSQL is running on port 5432."
 else
   echo "[WARNING] PostgreSQL on port 5432 is not reachable. Start PostgreSQL before using the API."

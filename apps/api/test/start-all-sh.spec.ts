@@ -1,35 +1,45 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-function findBash(): string | null {
+function requireBash(): string {
   if (process.platform !== 'win32') return 'bash';
   const gitBash = 'C:\\Program Files\\Git\\bin\\bash.exe';
-  return fs.existsSync(gitBash) ? gitBash : null;
+  assert.ok(fs.existsSync(gitBash), 'Git Bash is required to execute start-all.sh tests');
+  return gitBash;
 }
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
 const scriptPath = path.join(repoRoot, 'start-all.sh');
 
-test('start-all.sh: does not kill unrelated processes on ports and passes bash -n syntax check', () => {
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test('start-all.sh: uses LF, restricts lsof to LISTEN, does not kill external ports, and passes bash -n', () => {
   const raw = fs.readFileSync(scriptPath, 'utf8');
   assert.equal(raw.includes('\r\n'), false, 'start-all.sh must use LF line endings');
   assert.equal(/fuser\s+-k/.test(raw), false, 'start-all.sh must not kill processes with fuser -k');
   assert.equal(/lsof[^\n]*kill/.test(raw), false, 'start-all.sh must not kill processes found via lsof');
+  assert.ok(raw.includes('-sTCP:LISTEN'), 'lsof check must be restricted to LISTEN sockets');
   assert.ok(raw.includes('trap cleanup INT TERM EXIT'), 'start-all.sh must trap INT TERM EXIT');
 
-  const bash = findBash();
-  if (!bash) return;
+  const bash = requireBash();
   const res = spawnSync(bash, ['-n', scriptPath], { encoding: 'utf8' });
   assert.equal(res.status, 0, `bash -n failed: ${res.stderr}`);
 });
 
 test('start-all.sh: --help succeeds and unknown flags fail fast', () => {
-  const bash = findBash();
-  if (!bash) return;
+  const bash = requireBash();
 
   const helpRes = spawnSync(bash, [scriptPath, '--help'], { encoding: 'utf8' });
   assert.equal(helpRes.status, 0);
@@ -39,47 +49,163 @@ test('start-all.sh: --help succeeds and unknown flags fail fast', () => {
   assert.notEqual(badRes.status, 0);
 });
 
-test('start-all.sh: cleans up sibling services when a child service fails on startup', () => {
-  const bash = findBash();
-  if (!bash) return;
+test('start-all.sh: fails fast without killing an external process occupying port 3001', async () => {
+  const bash = requireBash();
+  // Start an external listener on 127.0.0.1:3001 (skip only if already occupied by real dev server)
+  const server = net.createServer();
+  const bound = await new Promise<boolean>((resolve) => {
+    server.once('error', () => resolve(false));
+    server.listen(3001, '127.0.0.1', () => resolve(true));
+  });
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'start-all-test-'));
+  try {
+    const res = spawnSync(bash, [scriptPath, '--no-app'], { encoding: 'utf8', timeout: 10000 });
+    assert.notEqual(res.status, 0, 'Expected non-zero exit when port 3001 is occupied');
+    assert.ok(
+      res.stderr.includes('Port 3001 is already in use'),
+      `Expected port-in-use error, got: ${res.stderr}`,
+    );
+    if (bound) {
+      assert.equal(server.listening, true, 'External listener must NOT be killed');
+    }
+  } finally {
+    if (bound) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+});
+
+test('start-all.sh: cleans up multi-level descendant trees when a child service fails', () => {
+  const bash = requireBash();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'start-all-fail-'));
   const binDir = path.join(tmpDir, 'bin');
   fs.mkdirSync(binDir);
-  const marker = path.join(tmpDir, 'admin-stopped');
+  const grandchildPidFile = path.join(tmpDir, 'grandchild.pid');
+  const grandchildPath = path.join(tmpDir, 'grandchild.sh');
 
-  // Fake pnpm: dev:api fails immediately; dev:admin sleeps and writes marker on TERM
+  fs.writeFileSync(
+    grandchildPath,
+    '#!/usr/bin/env bash\nwhile true; do sleep 0.2; done\n',
+    { mode: 0o755 },
+  );
+
   const fakePnpm = path.join(binDir, 'pnpm');
   fs.writeFileSync(
     fakePnpm,
     [
       '#!/usr/bin/env bash',
       'if [ "$1" = "dev:api" ]; then exit 42; fi',
-      `trap 'touch "${marker.replace(/\\/g, '/')}"; exit 0' TERM INT`,
-      'while true; do sleep 0.2; done',
+      `bash "${grandchildPath.replace(/\\/g, '/')}" &`,
+      `echo $! > "${grandchildPidFile.replace(/\\/g, '/')}"`,
+      'wait',
     ].join('\n'),
     { mode: 0o755 },
   );
 
-  const env = {
-    ...process.env,
-    PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}`,
-  };
+  const env = { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}` };
   const res = spawnSync(bash, [scriptPath, '--no-app'], {
     env,
     encoding: 'utf8',
     timeout: 15000,
   });
 
-  assert.notEqual(res.status, 0, 'Expected non-zero exit when api service fails');
-  assert.ok(
-    res.stderr.includes('exited unexpectedly'),
-    `Expected failure log in stderr, got: ${res.stderr}`,
-  );
-  assert.ok(
-    fs.existsSync(marker),
-    'Expected sibling admin-web process to be cleaned up on failure',
+  assert.notEqual(res.status, 0);
+  assert.ok(res.stderr.includes('exited unexpectedly'));
+
+  if (fs.existsSync(grandchildPidFile)) {
+    const gcPid = Number(fs.readFileSync(grandchildPidFile, 'utf8').trim());
+    assert.ok(Number.isFinite(gcPid));
+    assert.equal(isPidAlive(gcPid), false, 'Multi-level grandchild must be terminated');
+  }
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  test(`start-all.sh: terminates multi-level descendant trees on ${signal}`, async () => {
+    const bash = requireBash();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `start-all-${signal}-`));
+    const binDir = path.join(tmpDir, 'bin');
+    fs.mkdirSync(binDir);
+    const grandchildPidFile = path.join(tmpDir, 'grandchild.pid');
+    const grandchildPath = path.join(tmpDir, 'grandchild.sh');
+
+    fs.writeFileSync(
+      grandchildPath,
+      '#!/usr/bin/env bash\nwhile true; do sleep 0.2; done\n',
+      { mode: 0o755 },
+    );
+
+    const fakePnpm = path.join(binDir, 'pnpm');
+    fs.writeFileSync(
+      fakePnpm,
+      [
+        '#!/usr/bin/env bash',
+        `if [ "$1" = "dev:api" ]; then`,
+        `  bash "${grandchildPath.replace(/\\/g, '/')}" &`,
+        `  echo $! > "${grandchildPidFile.replace(/\\/g, '/')}"`,
+        `fi`,
+        'while true; do sleep 0.2; done',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+
+    const env = { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}` };
+    const child = spawn(bash, [scriptPath, '--no-app'], { env });
+
+    try {
+      // Wait for grandchild PID file to appear (up to 5s)
+      const deadline = Date.now() + 5000;
+      while (!fs.existsSync(grandchildPidFile) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.ok(fs.existsSync(grandchildPidFile), 'Grandchild process should have started');
+      const gcPid = Number(fs.readFileSync(grandchildPidFile, 'utf8').trim());
+
+      child.kill(signal);
+      await new Promise<void>((resolve) => child.once('exit', () => resolve()));
+
+      // Give OS a moment to reap
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(isPidAlive(gcPid), false, `Grandchild ${gcPid} must not survive ${signal}`);
+    } finally {
+      if (!child.killed) child.kill('SIGKILL');
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('start-all.sh: warns explicitly instead of silently skipping when no port-check tools exist', () => {
+  const bash = requireBash();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'start-all-notools-'));
+  const binDir = path.join(tmpDir, 'bin');
+  fs.mkdirSync(binDir);
+
+  // Provide only minimal commands needed for bash startup (no ss, lsof, nc, node)
+  const fakePnpm = path.join(binDir, 'pnpm');
+  fs.writeFileSync(fakePnpm, '#!/usr/bin/env bash\nexit 9\n', { mode: 0o755 });
+
+  // Symlink/copy basic POSIX utilities if on non-Windows, or run with restricted PATH
+  // On Git Bash, /usr/bin has sleep/kill/ps/etc., which may not include ss/lsof/nc;
+  // hide node by shadowing it with a non-executable or check that warning appears if node/ss/lsof/nc absent.
+  const fakeNode = path.join(binDir, 'node');
+  // Actually test with PATH containing ONLY binDir + /usr/bin (excluding node if outside /usr/bin)
+  const res = spawnSync(
+    bash,
+    [
+      '-c',
+      `command() { if [ "$1" = "-v" ] && [[ "$2" =~ ^(ss|lsof|nc|node|pg_isready)$ ]]; then return 1; fi; builtin command "$@"; }; export -f command; source "${scriptPath.replace(/\\/g, '/')}" --no-app`,
+    ],
+    {
+      env: { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}` },
+      encoding: 'utf8',
+      timeout: 10000,
+    },
   );
 
+  assert.ok(
+    res.stderr.includes('No port-checking tool'),
+    `Expected explicit warning when no port-checking tools exist, got stderr: ${res.stderr}`,
+  );
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
