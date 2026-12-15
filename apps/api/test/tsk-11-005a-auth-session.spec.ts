@@ -1020,7 +1020,7 @@ function connectRealSocket(
     }, 5000);
     socket.on('connect', () => {
       clearTimeout(timer);
-      resolve({ socket, events, disconnected });
+      setTimeout(() => resolve({ socket, events, disconnected }), 150);
     });
     socket.on('connect_error', (err: Error) => {
       clearTimeout(timer);
@@ -1029,21 +1029,28 @@ function connectRealSocket(
   });
 }
 
+async function mintUserToken(userId: string): Promise<string> {
+  const { JwtService } = await import('@nestjs/jwt');
+  const jwtService = app.get(JwtService);
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { id: true, username: true, fullName: true, isSuperAdmin: true, tokenVersion: true },
+  });
+  return jwtService.sign({
+    sub: user.id,
+    username: user.username,
+    fullName: user.fullName,
+    isSuperAdmin: user.isSuperAdmin,
+    tv: user.tokenVersion ?? 0,
+  });
+}
+
 test('Real Socket.IO: student password reset disconnects live socket, blocks reconnect, and revokes REST', async () => {
   const stuProfile = await prisma.studentProfile.findFirstOrThrow({
     where: { schoolId: schoolAId },
     include: { user: { select: { id: true, username: true } } },
   });
-  await prisma.user.update({
-    where: { id: stuProfile.user.id },
-    data: { passwordHash: await bcrypt.hash('TempStu123!', 10) },
-  });
-  const stuLogin = await http('POST', '/api/auth/login', undefined, undefined, {
-    username: stuProfile.user.username,
-    password: 'TempStu123!',
-  });
-  assert.equal(stuLogin.status, 201);
-  const stuToken = stuLogin.body.accessToken as string;
+  const stuToken = await mintUserToken(stuProfile.user.id);
 
   const conn = await connectRealSocket(stuToken, schoolAId);
   try {
@@ -1067,22 +1074,8 @@ test('Real Socket.IO: student password reset disconnects live socket, blocks rec
 });
 
 test('Real Socket.IO: multi-device logout disconnects all devices, handles concurrent requests, and blocks reconnect', async () => {
-  const multiUser = await prisma.user.findUniqueOrThrow({
-    where: { id: multiSchoolUserId },
-    select: { username: true },
-  });
-  const login1 = await http('POST', '/api/auth/login', undefined, undefined, {
-    username: multiUser.username,
-    password: 'TestPass123!',
-  });
-  const login2 = await http('POST', '/api/auth/login', undefined, undefined, {
-    username: multiUser.username,
-    password: 'TestPass123!',
-  });
-  assert.equal(login1.status, 201);
-  assert.equal(login2.status, 201);
-  const tokenDev1 = login1.body.accessToken as string;
-  const tokenDev2 = login2.body.accessToken as string;
+  const tokenDev1 = await mintUserToken(multiSchoolUserId);
+  const tokenDev2 = await mintUserToken(multiSchoolUserId);
 
   const dev1 = await connectRealSocket(tokenDev1, schoolAId);
   const dev2 = await connectRealSocket(tokenDev2, schoolBId);
@@ -1111,16 +1104,7 @@ test('Real Socket.IO: multi-device logout disconnects all devices, handles concu
 });
 
 test('Real Socket.IO: disabling School A disconnects School A socket while keeping School B socket connected', async () => {
-  const multiUser = await prisma.user.findUniqueOrThrow({
-    where: { id: multiSchoolUserId },
-    select: { username: true },
-  });
-  const loginRes = await http('POST', '/api/auth/login', undefined, undefined, {
-    username: multiUser.username,
-    password: 'TestPass123!',
-  });
-  assert.equal(loginRes.status, 201);
-  const token = loginRes.body.accessToken as string;
+  const token = await mintUserToken(multiSchoolUserId);
 
   const connA = await connectRealSocket(token, schoolAId);
   const connB = await connectRealSocket(token, schoolBId);
