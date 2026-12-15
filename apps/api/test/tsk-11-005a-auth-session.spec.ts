@@ -1036,13 +1036,16 @@ async function mintUserToken(userId: string): Promise<string> {
     where: { id: userId },
     select: { id: true, username: true, fullName: true, isSuperAdmin: true, tokenVersion: true },
   });
-  return jwtService.sign({
-    sub: user.id,
-    username: user.username,
-    fullName: user.fullName,
-    isSuperAdmin: user.isSuperAdmin,
-    tv: user.tokenVersion ?? 0,
-  });
+  return jwtService.sign(
+    {
+      sub: user.id,
+      username: user.username,
+      fullName: user.fullName,
+      isSuperAdmin: user.isSuperAdmin,
+      tv: user.tokenVersion ?? 0,
+    },
+    { secret: process.env.JWT_SECRET },
+  );
 }
 
 test('Real Socket.IO: student password reset disconnects live socket, blocks reconnect, and revokes REST', async () => {
