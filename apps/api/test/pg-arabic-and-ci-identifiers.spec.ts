@@ -424,3 +424,105 @@ test('7. Migration covers all Prisma models, transfers Enum/JSON/DateTime/FKs, v
     await prisma.school.deleteMany({ where: { id: mockSchoolId } });
   }
 });
+
+test('8. Type-aware conversion & content digest: tinyint(1) -> boolean, and JSON-like TEXT is not parsed as JSON', async () => {
+  const scriptPath = path.resolve(__dirname, '..', '..', 'scripts', 'migrate-mysql-to-pg.mjs');
+  const dynamicImport = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+  const mod = await dynamicImport(pathToFileURL(scriptPath).href);
+
+  // Boolean conversion strictly by column type
+  assert.equal(mod.convertValueForPgColumn(1, { dataType: 'boolean' }), true);
+  assert.equal(mod.convertValueForPgColumn(0, { dataType: 'boolean' }), false);
+  // Plain text "1" stays "1" when column type is text
+  assert.equal(mod.convertValueForPgColumn('1', { dataType: 'text' }), '1');
+
+  // Content digest: JSON-like text in a TEXT column must NOT be parsed/reordered as JSON
+  const colTypes = new Map([
+    ['noteText', { dataType: 'text' }],
+    ['payloadJson', { dataType: 'jsonb' }],
+  ]);
+  const d1 = mod.computeTableContentDigest(
+    [{ noteText: '{"b":2,"a":1}', payloadJson: '{"b":2,"a":1}' }],
+    ['noteText', 'payloadJson'],
+    colTypes,
+  );
+  const d2 = mod.computeTableContentDigest(
+    [{ noteText: '{"b":2,"a":1}', payloadJson: { a: 1, b: 2 } }],
+    ['noteText', 'payloadJson'],
+    colTypes,
+  );
+  const d3 = mod.computeTableContentDigest(
+    [{ noteText: '{"a":1,"b":2}', payloadJson: { a: 1, b: 2 } }],
+    ['noteText', 'payloadJson'],
+    colTypes,
+  );
+  assert.equal(d1, d2, 'JSONB key reordering must produce identical digest');
+  assert.notEqual(d1, d3, 'TEXT column with different raw string must NOT match as JSON');
+});
+
+test('9. MIGRATION_TABLE_ORDER satisfies all foreign-key dependencies in schema.prisma', async () => {
+  const fs = await import('node:fs');
+  const schemaPath = path.resolve(__dirname, '..', '..', 'prisma', 'schema.prisma');
+  const schemaText = fs.readFileSync(schemaPath, 'utf8');
+
+  const scriptPath = path.resolve(__dirname, '..', '..', 'scripts', 'migrate-mysql-to-pg.mjs');
+  const dynamicImport = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+  const mod = await dynamicImport(pathToFileURL(scriptPath).href);
+
+  const indexMap = new Map<string, number>(
+    mod.MIGRATION_TABLE_ORDER.map((t: string, idx: number) => [t, idx]),
+  );
+
+  // Parse each model block and check every @relation(fields: ...) parent model appears earlier
+  const modelBlocks = schemaText.split(/^model\s+/m).slice(1);
+  for (const block of modelBlocks) {
+    const modelName = block.match(/^(\w+)\s+\{/)?.[1];
+    if (!modelName) continue;
+    const body = block.split(/\n\}/)[0];
+    for (const line of body.split('\n')) {
+      if (!line.includes('@relation(') || !line.includes('fields:')) continue;
+      const parentType = line.trim().split(/\s+/)[1]?.replace(/[?\[\]]/g, '');
+      if (!parentType || parentType === modelName) continue; // ignore self-relations
+      const parentIdx = indexMap.get(parentType);
+      const childIdx = indexMap.get(modelName);
+      assert.ok(parentIdx !== undefined, `Missing parent model ${parentType} in MIGRATION_TABLE_ORDER`);
+      assert.ok(childIdx !== undefined, `Missing child model ${modelName} in MIGRATION_TABLE_ORDER`);
+      assert.ok(
+        parentIdx < childIdx,
+        `Topological order violation: parent ${parentType} (${parentIdx}) must precede child ${modelName} (${childIdx})`,
+      );
+    }
+  }
+});
+
+test('10. Advisory-locked CI triggers serialize concurrent READ COMMITTED transactions', async () => {
+  const s = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const [r1, r2] = await Promise.allSettled([
+    prisma.$transaction(
+      async (tx) =>
+        tx.user.create({
+          data: {
+            username: `AdvLock_${s}`,
+            fullName: 'Adv A',
+            passwordHash: 'hash',
+            isActive: true,
+          },
+        }),
+      { isolationLevel: 'ReadCommitted' },
+    ),
+    prisma.$transaction(
+      async (tx) =>
+        tx.user.create({
+          data: {
+            username: `advlock_${s}`,
+            fullName: 'Adv B',
+            passwordHash: 'hash',
+            isActive: true,
+          },
+        }),
+      { isolationLevel: 'ReadCommitted' },
+    ),
+  ]);
+  assert.equal([r1, r2].filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal([r1, r2].filter((r) => r.status === 'rejected').length, 1);
+});

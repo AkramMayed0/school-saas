@@ -4,8 +4,10 @@ import { createHash } from 'node:crypto';
 /**
  * Safe, verifiable MySQL -> PostgreSQL data migration helper.
  * Supports --dry-run (pre-flight case-collision check), --verify-only (row count + content check),
- * and full topological copy (read-only on source MySQL) with pre-commit verification.
+ * and full topological copy (read-only consistent snapshot on source MySQL) with pre-commit verification.
  */
+
+export const DEFAULT_BATCH_SIZE = 250;
 
 export const MIGRATION_TABLE_ORDER = [
   'ModuleDefinition',
@@ -52,9 +54,6 @@ export const MIGRATION_TABLE_ORDER = [
   'AuditLog',
 ];
 
-/**
- * Detects case-insensitive identifier collisions in source rows before inserting into PostgreSQL.
- */
 export function findCaseInsensitiveCollisions(rows, field) {
   const seen = new Map();
   const collisions = [];
@@ -71,9 +70,6 @@ export function findCaseInsensitiveCollisions(rows, field) {
   return collisions;
 }
 
-/**
- * Compares per-table row counts between source MySQL and target PostgreSQL.
- */
 export function verifyRowCounts(sourceCounts, targetCounts) {
   const mismatches = [];
   for (const table of Object.keys(sourceCounts)) {
@@ -86,51 +82,110 @@ export function verifyRowCounts(sourceCounts, targetCounts) {
   return { ok: mismatches.length === 0, mismatches };
 }
 
-/**
- * Normalizes a cell value across MySQL and PostgreSQL drivers (Date, JSON, Boolean, BigInt, null)
- * so content digests match deterministically.
- */
-export function canonicalizeValue(val) {
-  if (val === null || val === undefined) return null;
-  if (val instanceof Date) return val.toISOString();
-  if (typeof val === 'bigint') return val.toString();
-  if (typeof val === 'number' || typeof val === 'boolean') return val;
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-      (trimmed.startsWith('[') && trimmed.endsWith(']'))
-    ) {
-      try {
-        return canonicalizeValue(JSON.parse(trimmed));
-      } catch {
-        return val;
-      }
-    }
-    return val;
+function sortJsonKeys(val) {
+  if (val === null || val === undefined || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map(sortJsonKeys);
+  const out = {};
+  for (const k of Object.keys(val).sort()) {
+    out[k] = sortJsonKeys(val[k]);
   }
-  if (Array.isArray(val)) {
-    return val.map((item) => canonicalizeValue(item));
-  }
-  if (typeof val === 'object') {
-    const out = {};
-    for (const key of Object.keys(val).sort()) {
-      out[key] = canonicalizeValue(val[key]);
-    }
-    return out;
-  }
-  return String(val);
+  return out;
 }
 
 /**
- * Computes a deterministic SHA-256 digest over all rows of a table (order-independent).
+ * Converts a MySQL cell value strictly according to the target PostgreSQL column type
+ * (never guessing type from string content).
  */
-export function computeTableContentDigest(rows, columns) {
+export function convertValueForPgColumn(rawVal, colMeta) {
+  if (rawVal === null || rawVal === undefined) return null;
+  const dataType = (colMeta?.dataType || '').toLowerCase();
+
+  if (dataType === 'boolean') {
+    if (typeof rawVal === 'boolean') return rawVal;
+    if (rawVal === 1 || rawVal === '1' || rawVal === 'true') return true;
+    if (rawVal === 0 || rawVal === '0' || rawVal === 'false') return false;
+    throw new Error(`Invalid boolean value "${String(rawVal)}"`);
+  }
+
+  if (dataType === 'jsonb' || dataType === 'json') {
+    const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
+    return JSON.stringify(parsed);
+  }
+
+  if (dataType.startsWith('timestamp') || dataType === 'date') {
+    const d = rawVal instanceof Date ? rawVal : new Date(rawVal);
+    if (Number.isNaN(d.getTime())) {
+      throw new Error(`Invalid DateTime value "${String(rawVal)}"`);
+    }
+    return d;
+  }
+
+  if (dataType === 'integer' || dataType === 'smallint') {
+    const n = Number(rawVal);
+    if (!Number.isFinite(n)) throw new Error(`Invalid integer value "${String(rawVal)}"`);
+    return Math.trunc(n);
+  }
+
+  if (dataType === 'bigint') {
+    return typeof rawVal === 'bigint' ? rawVal.toString() : String(rawVal);
+  }
+
+  if (dataType === 'double precision' || dataType === 'real' || dataType === 'numeric') {
+    const n = Number(rawVal);
+    if (!Number.isFinite(n)) throw new Error(`Invalid numeric value "${String(rawVal)}"`);
+    return n;
+  }
+
+  if (dataType === 'user-defined') {
+    return String(rawVal);
+  }
+
+  // Plain text / varchar / uuid: preserve exact string without JSON parsing
+  return typeof rawVal === 'string' ? rawVal : String(rawVal);
+}
+
+/**
+ * Canonicalizes a cell value strictly according to its PostgreSQL column type
+ * so plain text that looks like JSON is NEVER parsed as JSON.
+ */
+export function canonicalizeValueForColumn(val, colMeta) {
+  if (val === null || val === undefined) return null;
+  const dataType = (colMeta?.dataType || '').toLowerCase();
+
+  if (dataType === 'boolean') {
+    if (typeof val === 'boolean') return val;
+    if (val === 1 || val === '1' || val === 'true') return true;
+    if (val === 0 || val === '0' || val === 'false') return false;
+    return Boolean(val);
+  }
+
+  if (dataType === 'jsonb' || dataType === 'json') {
+    const parsed = typeof val === 'string' ? JSON.parse(val) : val;
+    return sortJsonKeys(parsed);
+  }
+
+  if (dataType.startsWith('timestamp') || dataType === 'date') {
+    const d = val instanceof Date ? val : new Date(val);
+    return d.toISOString();
+  }
+
+  if (dataType === 'integer' || dataType === 'smallint' || dataType === 'double precision' || dataType === 'real') {
+    return Number(val);
+  }
+
+  if (typeof val === 'bigint') return val.toString();
+  return typeof val === 'string' ? val : String(val);
+}
+
+/**
+ * Computes a deterministic SHA-256 digest over all rows of a table using column types.
+ */
+export function computeTableContentDigest(rows, columns, colTypeMap = new Map()) {
   const serializedRows = rows
     .map((row) => {
       const normalized = {};
       for (const col of [...columns].sort()) {
-        normalized[col] = canonicalizeValue(row[col]);
+        normalized[col] = canonicalizeValueForColumn(row[col], colTypeMap.get(col));
       }
       return JSON.stringify(normalized);
     })
@@ -140,14 +195,14 @@ export function computeTableContentDigest(rows, columns) {
 
 /**
  * Copies tables from source MySQL into PostgreSQL inside a single transaction,
- * verifying both row counts and row content digests BEFORE committing.
- * Never silently ignores conflicts so any unexpected conflict aborts and rolls back.
+ * converting values and computing content digests strictly by PostgreSQL column type,
+ * and verifying both row counts and content digests BEFORE committing.
  */
 export async function migrateMysqlToPostgres({
   querySource,
   pg,
   tables = MIGRATION_TABLE_ORDER,
-  batchSize = 250,
+  batchSize = DEFAULT_BATCH_SIZE,
   verifyInsertedIdsOnly = false,
   tamperDigestForTest = null,
 }) {
@@ -180,17 +235,15 @@ export async function migrateMysqlToPostgres({
           const valuesSql = chunk
             .map((row) => {
               const placeholders = columns.map((col) => {
-                const rawVal = row[col];
                 const meta = colTypeMap.get(col);
-                if (meta?.dataType === 'jsonb' && rawVal !== null && rawVal !== undefined) {
-                  params.push(typeof rawVal === 'string' ? rawVal : JSON.stringify(rawVal));
+                const converted = convertValueForPgColumn(row[col], meta);
+                params.push(converted);
+                if (converted !== null && (meta?.dataType === 'jsonb' || meta?.dataType === 'json')) {
                   return `$${params.length}::jsonb`;
                 }
-                if (meta?.dataType === 'USER-DEFINED' && rawVal !== null && rawVal !== undefined) {
-                  params.push(String(rawVal));
+                if (converted !== null && meta?.dataType === 'USER-DEFINED') {
                   return `$${params.length}::"${meta.udtName}"`;
                 }
-                params.push(rawVal);
                 return `$${params.length}`;
               });
               return `(${placeholders.join(', ')})`;
@@ -203,7 +256,7 @@ export async function migrateMysqlToPostgres({
         }
       }
 
-      // Pre-commit verification inside transaction: row count + row content digest
+      // Pre-commit verification inside transaction: row count + type-aware content digest
       let tgtRows;
       if (verifyInsertedIdsOnly && rows.length > 0 && 'id' in rows[0]) {
         const ids = rows.map((r) => r.id);
@@ -222,10 +275,10 @@ export async function migrateMysqlToPostgres({
       }
       if (rows.length > 0) {
         const columns = Object.keys(rows[0]);
-        const expectedDigest = computeTableContentDigest(rows, columns);
+        const expectedDigest = computeTableContentDigest(rows, columns, colTypeMap);
         const actualDigest = tamperDigestForTest
-          ? tamperDigestForTest(table, computeTableContentDigest(tgtRows, columns))
-          : computeTableContentDigest(tgtRows, columns);
+          ? tamperDigestForTest(table, computeTableContentDigest(tgtRows, columns, colTypeMap))
+          : computeTableContentDigest(tgtRows, columns, colTypeMap);
         if (actualDigest !== expectedDigest) {
           throw new Error(
             `Pre-commit content digest mismatch on ${table}: expected=${expectedDigest}, actual=${actualDigest}`,
@@ -265,7 +318,13 @@ async function main() {
   const pg = new PrismaClient({ datasources: { db: { url: targetUrl } } });
   await pg.$connect();
 
+  let snapshotStarted = false;
   try {
+    // Open a consistent read-only snapshot on MySQL across all tables
+    await conn.query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+    snapshotStarted = true;
+
     const [users] = await conn.query('SELECT id, username FROM User');
     const [schools] = await conn.query('SELECT id, code, slug FROM School');
     const userCollisions = findCaseInsensitiveCollisions(users, 'username');
@@ -291,12 +350,19 @@ async function main() {
       targetCounts[table] = Number(tgtRows[0]?.cnt ?? 0);
 
       if (verifyOnly && sourceCounts[table] > 0) {
+        const colTypesRows = await pg.$queryRawUnsafe(
+          `SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+          table,
+        );
+        const colTypeMap = new Map(
+          colTypesRows.map((c) => [c.column_name, { dataType: c.data_type, udtName: c.udt_name }]),
+        );
         const [srcRows] = await conn.query(`SELECT * FROM \`${table}\``);
         const tgtData = await pg.$queryRawUnsafe(`SELECT * FROM "${table}"`);
         const cols = Object.keys(srcRows[0]);
         if (
-          computeTableContentDigest(srcRows, cols) !==
-          computeTableContentDigest(tgtData, cols)
+          computeTableContentDigest(srcRows, cols, colTypeMap) !==
+          computeTableContentDigest(tgtData, cols, colTypeMap)
         ) {
           contentMismatches.push(table);
         }
@@ -321,7 +387,7 @@ async function main() {
       return;
     }
 
-    console.log('Pre-flight checks passed. Copying tables into PostgreSQL with pre-commit verification...');
+    console.log('Pre-flight checks passed. Copying tables from consistent MySQL snapshot into PostgreSQL...');
     const result = await migrateMysqlToPostgres({
       querySource: async (sql) => {
         const [rows] = await conn.query(sql);
@@ -331,6 +397,9 @@ async function main() {
     });
     console.log('Migration and pre-commit count + content verification succeeded:', result.targetCounts);
   } finally {
+    if (snapshotStarted) {
+      await conn.query('COMMIT').catch(() => {});
+    }
     await conn.end();
     await pg.$disconnect();
   }

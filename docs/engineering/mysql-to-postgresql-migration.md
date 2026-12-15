@@ -15,11 +15,15 @@
    ```
 
 ## 2. Data Migration Execution
-- Source MySQL is opened **read-only**; it is never modified or deleted during migration.
+- Source MySQL is opened **read-only** under a **Consistent Snapshot** (`SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ` + `START TRANSACTION WITH CONSISTENT SNAPSHOT`), and a maintenance write-freeze on the application is required during cutover.
 - Execute the migration in topological foreign-key order (`MIGRATION_TABLE_ORDER`):
   ```bash
   SOURCE_MYSQL_URL="mysql://..." TARGET_PG_URL="postgresql://..." node apps/api/scripts/migrate-mysql-to-pg.mjs
   ```
+
+### Memory Usage & Isolation Boundaries
+- **Memory Limits:** Inserts are batched at `DEFAULT_BATCH_SIZE = 250` rows per SQL statement (`O(batchSize * avgRowBytes)` per insert batch). Because `migrateMysqlToPostgres` loads each table's rows into memory for pre-commit SHA-256 content verification (`O(maxTableRows * avgRowBytes)`), run with `NODE_OPTIONS="--max-old-space-size=4096"` if any single table exceeds ~500k rows.
+- **Advisory Lock Isolation Level:** `enforce_ci_user_username()` and `enforce_ci_school_identifiers()` use `pg_advisory_xact_lock` and are verified under PostgreSQL's default **`READ COMMITTED`** isolation level. Snapshot isolation (`REPEATABLE READ` / `SERIALIZABLE`) cannot observe post-snapshot commits from triggers and is not supported for concurrent `User`/`School` writes without DB-level expression indexes.
 
 ## 3. Integrity Verification
 Verify that every migrated table matches row counts between source MySQL and target PostgreSQL:
