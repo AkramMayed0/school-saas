@@ -375,27 +375,8 @@ export class CustomFieldsService {
     }
 
     const baseKey = this.buildSafeKey(dto.key || dto.labelEn || dto.labelAr);
-    let key = baseKey;
-    const existing = await this.prisma.customFieldDefinition.findUnique({
-      where: {
-        schoolId_entityType_key: {
-          schoolId,
-          entityType: dto.entityType,
-          key,
-        },
-      },
-      select: { id: true },
-    });
-    if (existing) {
-      key = `${baseKey.slice(0, 40)}_${randomBytes(2).toString('hex')}`;
-    }
 
-    const maxOrder = await this.prisma.customFieldDefinition.aggregate({
-      where: { schoolId, entityType: dto.entityType },
-      _max: { sortOrder: true },
-    });
-
-    const createData = (resolvedKey: string) => ({
+    const createData = (resolvedKey: string, defaultSortOrder: number) => ({
       schoolId,
       entityType: dto.entityType,
       key: resolvedKey,
@@ -415,13 +396,36 @@ export class CustomFieldsService {
       showInExport: dto.showInExport ?? false,
       visibility: dto.visibility ?? CustomFieldVisibility.ADMIN_ONLY,
       section: dto.section?.trim() || 'بيانات إضافية',
-      sortOrder: dto.sortOrder ?? (maxOrder._max.sortOrder ?? -1) + 1,
+      sortOrder: dto.sortOrder ?? defaultSortOrder,
     });
 
-    const create = (resolvedKey: string) => {
-      const data = createData(resolvedKey);
+    const create = (forcedKey?: string) => {
       return this.prisma.$transaction(
         async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
+          let resolvedKey = forcedKey ?? baseKey;
+          if (!forcedKey) {
+            const existing = await tx.customFieldDefinition.findUnique({
+              where: {
+                schoolId_entityType_key: {
+                  schoolId,
+                  entityType: dto.entityType,
+                  key: resolvedKey,
+                },
+              },
+              select: { id: true },
+            });
+            if (existing) {
+              resolvedKey = `${baseKey.slice(0, 40)}_${randomBytes(2).toString('hex')}`;
+            }
+          }
+
+          const maxOrder = await tx.customFieldDefinition.aggregate({
+            where: { schoolId, entityType: dto.entityType },
+            _max: { sortOrder: true },
+          });
+          const data = createData(resolvedKey, (maxOrder._max.sortOrder ?? -1) + 1);
+
           let row: CustomFieldDefinition;
           if (!dto.insertBeforeId) {
             row = await tx.customFieldDefinition.create({ data });
@@ -478,7 +482,7 @@ export class CustomFieldsService {
 
     let created: CustomFieldDefinition;
     try {
-      created = await create(key);
+      created = await create();
     } catch (err) {
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
@@ -846,6 +850,7 @@ export class CustomFieldsService {
       const inserted: CustomFieldDefinition[] = [];
       for (const tpl of preset.fields) {
         if (existingKeys.has(tpl.key)) continue;
+        await tx.$executeRawUnsafe('SAVEPOINT preset_field');
         try {
           const row = await tx.customFieldDefinition.create({
             data: {
@@ -866,8 +871,10 @@ export class CustomFieldsService {
               sortOrder: nextOrder++,
             },
           });
+          await tx.$executeRawUnsafe('RELEASE SAVEPOINT preset_field');
           inserted.push(row);
         } catch (err) {
+          await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT preset_field');
           if (
             err instanceof Prisma.PrismaClientKnownRequestError &&
             err.code === 'P2002'
@@ -877,24 +884,26 @@ export class CustomFieldsService {
           throw err;
         }
       }
-      await this.auditLog.log(
-        {
-          schoolId,
-          actorUserId: verifiedActor.actorUserId,
-          action: 'CUSTOM_FIELD_PRESET_APPLIED',
-          entityType: 'CustomFieldDefinition',
-          metadata: {
-            targetEntity: dto.entityType,
-            presetKey: dto.presetKey,
-            createdCount: inserted.length,
-            before: null,
-            after: inserted.map((r) => this.snapshotField(r)),
+      if (inserted.length > 0) {
+        await this.auditLog.log(
+          {
+            schoolId,
+            actorUserId: verifiedActor.actorUserId,
+            action: 'CUSTOM_FIELD_PRESET_APPLIED',
+            entityType: 'CustomFieldDefinition',
+            metadata: {
+              targetEntity: dto.entityType,
+              presetKey: dto.presetKey,
+              createdCount: inserted.length,
+              before: null,
+              after: inserted.map((r) => this.snapshotField(r)),
+            },
+            ipAddress: verifiedActor.ipAddress,
+            userAgent: verifiedActor.userAgent,
           },
-          ipAddress: verifiedActor.ipAddress,
-          userAgent: verifiedActor.userAgent,
-        },
-        tx,
-      );
+          tx,
+        );
+      }
       return inserted;
     });
 
