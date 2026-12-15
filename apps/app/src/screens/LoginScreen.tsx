@@ -17,8 +17,10 @@ type AuthMode = 'login' | 'activate';
 
 export function LoginScreen({
   onAuthenticated,
+  notice,
 }: {
   onAuthenticated: (data: UserContextResponse, token?: string) => void;
+  notice?: string;
 }) {
   const { isDark, colors, sharedStyles, toggleTheme } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -27,7 +29,7 @@ export function LoginScreen({
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(notice || '');
   const [busy, setBusy] = useState(false);
 
   async function handleLogin() {

@@ -277,32 +277,6 @@ export default function LoginPage() {
                 </span>
                 <span className="font-mono text-academic-muted">ministry_officer</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUsername('mgr_0935');
-                  setPassword('Manager123456');
-                }}
-                className="px-2.5 py-1.5 text-[11px] rounded-[4px] border border-academic-border bg-academic-bg hover:bg-academic-selected text-academic-text text-start transition-colors duration-150"
-              >
-                <span className="block font-medium">
-                  {isAr ? 'مدير اختبار' : 'Test Manager'}
-                </span>
-                <span className="font-mono text-academic-muted">mgr_0935</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUsername('emp_0935');
-                  setPassword('123123');
-                }}
-                className="px-2.5 py-1.5 text-[11px] rounded-[4px] border border-academic-border bg-academic-bg hover:bg-academic-selected text-academic-text text-start transition-colors duration-150"
-              >
-                <span className="block font-medium">
-                  {isAr ? 'موظف اختبار' : 'Test Employee'}
-                </span>
-                <span className="font-mono text-academic-muted">emp_0935</span>
-              </button>
             </div>
           </div>
         </Surface>

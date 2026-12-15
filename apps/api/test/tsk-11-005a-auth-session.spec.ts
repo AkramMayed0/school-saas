@@ -15,6 +15,7 @@ process.env.JWT_SECRET =
 
 import { AppModule } from '../src/app.module';
 import { AuditLogService } from '../src/core/audit-log/audit-log.service';
+import { notifySchoolDeactivated } from '../src/core/auth/session-revocation';
 import { CustomRolesService } from '../src/core/roles/custom-roles.service';
 import { CommunicationGateway } from '../src/modules/communication/communication.gateway';
 
@@ -125,6 +126,13 @@ class InMemorySocketHub {
 
   asGatewayServer() {
     return {
+      fetchSockets: async () => {
+        const active: Socket[] = [];
+        for (const entry of this.sockets) {
+          if (!entry.disconnected) active.push(entry.socket);
+        }
+        return active;
+      },
       in: (rooms: string | string[]) => {
         const targetRooms = Array.isArray(rooms) ? rooms : [rooms];
         return {
@@ -867,5 +875,131 @@ test('Regression: activate-parent and link-child across multiple schools remain 
   assert.equal(linkRes.status, 201);
   assert.equal(linkRes.body.memberships.length, 2);
   assert.equal(linkRes.body.children.length, 2);
+});
+
+test('Student password reset revokes multi-device REST tokens and immediately disconnects live WS', async () => {
+  const stuProfile = await prisma.studentProfile.findFirstOrThrow({
+    where: { schoolId: schoolAId, parentInviteCode: studentAInviteCode },
+    include: { user: { select: { id: true, username: true } } },
+  });
+
+  // Ensure student has active membership in School A
+  await prisma.schoolMembership.upsert({
+    where: { userId_schoolId: { userId: stuProfile.user.id, schoolId: schoolAId } },
+    update: { isActive: true },
+    create: {
+      userId: stuProfile.user.id,
+      schoolId: schoolAId,
+      isActive: true,
+      roles: { create: { role: SchoolRole.STUDENT } },
+    },
+  });
+
+  const stuToken1 = await login(stuProfile.user.username, 'TestPass123!');
+  const stuToken2 = await login(stuProfile.user.username, 'TestPass123!');
+  assert.equal((await http('GET', '/api/auth/me', stuToken1)).status, 200);
+  assert.equal((await http('GET', '/api/auth/me', stuToken2)).status, 200);
+
+  const hub = new InMemorySocketHub();
+  const prevServer = gateway.server;
+  gateway.server = hub.asGatewayServer() as unknown as typeof prevServer;
+  try {
+    const stuWs = hub.createMockSocket(stuToken1, schoolAId);
+    await gateway.handleConnection(stuWs.socket);
+    assert.equal(stuWs.disconnected, false);
+
+    const resetRes = await http(
+      'POST',
+      `/api/school-admin/students/${stuProfile.id}/reset-password`,
+      adminAToken,
+      schoolAId,
+      { newPassword: 'StudentNewPass123!' },
+    );
+    assert.equal(resetRes.status, 201);
+
+    // Both devices must be immediately denied with 401
+    assert.equal((await http('GET', '/api/auth/me', stuToken1)).status, 401);
+    assert.equal((await http('GET', '/api/auth/me', stuToken2)).status, 401);
+
+    // Live WebSocket must be immediately disconnected with session_revoked
+    assert.equal(stuWs.disconnected, true);
+    assert.equal(
+      stuWs.events.some((e) => e.event === 'session_revoked'),
+      true,
+    );
+  } finally {
+    gateway.server = prevServer;
+  }
+});
+
+test('School deactivation revokes deactivated school access/WS without breaking multi-school user sessions in other active schools', async () => {
+  const staffToken = await login(`staff_a_${suffix}`, 'TestPass123!');
+  const multiToken = await login(`multi_${suffix}`, 'TestPass123!');
+
+  const hub = new InMemorySocketHub();
+  const prevServer = gateway.server;
+  gateway.server = hub.asGatewayServer() as unknown as typeof prevServer;
+  try {
+    // 1) Pinned single-school socket for School A
+    const pinnedSockA = hub.createMockSocket(staffToken, schoolAId);
+    await gateway.handleConnection(pinnedSockA.socket);
+    assert.equal(pinnedSockA.disconnected, false);
+
+    // 2) Unpinned multi-school socket (School A + School B) joined to rooms in BOTH schools
+    const multiSock = hub.createMockSocket(multiToken);
+    await gateway.handleConnection(multiSock.socket);
+    assert.equal(multiSock.disconnected, false);
+    assert.equal((await gateway.handleJoinConversation(multiSock.socket, convAId)).ok, true);
+    assert.equal((await gateway.handleJoinConversation(multiSock.socket, convBId)).ok, true);
+    assert.equal((await gateway.handleJoinGroup(multiSock.socket, groupBId)).ok, true);
+
+    // Deactivate School A in DB and trigger school-scoped deactivation notification
+    await prisma.school.update({
+      where: { id: schoolAId },
+      data: { isActive: false },
+    });
+    notifySchoolDeactivated(schoolAId);
+    await gateway.disconnectSchoolSessions(schoolAId);
+
+    // Pinned School A socket is immediately disconnected
+    assert.equal(pinnedSockA.disconnected, true);
+    assert.equal(
+      pinnedSockA.events.some((e) => e.event === 'session_revoked'),
+      true,
+    );
+
+    // Multi-school socket stays connected, leaves School A room, keeps School B rooms
+    assert.equal(multiSock.disconnected, false);
+    assert.equal(multiSock.rooms.has(`conv:${convAId}`), false);
+    assert.equal(multiSock.rooms.has(`conv:${convBId}`), true);
+    assert.equal(multiSock.rooms.has(`group:${groupBId}`), true);
+
+    // Multi-school user still receives broadcasts for School B, and is denied joining School A
+    await gateway.emitGroupPost(groupBId, { id: 'post-b-after-deact' });
+    assert.equal(
+      multiSock.events.some((e) => e.event === 'group_post'),
+      true,
+    );
+    const rejoinA = await gateway.handleJoinConversation(multiSock.socket, convAId);
+    assert.equal(rejoinA.ok, false);
+    assert.equal(rejoinA.code, 'FORBIDDEN');
+
+    // REST: multi-school user still has valid token (200 /auth/me) and School B access, but School A is 403
+    assert.equal((await http('GET', '/api/auth/me', multiToken)).status, 200);
+    assert.equal(
+      (await http('GET', '/api/groups', multiToken, schoolBId)).status,
+      200,
+    );
+    assert.equal(
+      (await http('GET', '/api/groups', multiToken, schoolAId)).status,
+      403,
+    );
+  } finally {
+    await prisma.school.update({
+      where: { id: schoolAId },
+      data: { isActive: true },
+    });
+    gateway.server = prevServer;
+  }
 });
 

@@ -27,9 +27,12 @@ import {
 import {
   appFetch,
   LinkedChild,
+  logoutAppSession,
   Membership,
+  setUnauthorizedHandler,
   UserContextResponse,
 } from './src/api';
+import { setSocketRevokedHandler } from './src/socket';
 import { ThemeColors, ThemeProvider, useAppTheme } from './src/theme';
 import { AppIcon, AppIconName } from './src/components/AppIcon';
 import {
@@ -61,6 +64,7 @@ function AppContent() {
   const isWideWeb = Platform.OS === 'web' && width > 500;
   const [token, setToken] = useState<string | null>(null);
   const [session, setSession] = useState<UserContextResponse | null>(null);
+  const [authNotice, setAuthNotice] = useState('');
   const [error, setError] = useState('');
 
   const [activeMembership, setActiveMembership] = useState<Membership | null>(null);
@@ -158,7 +162,39 @@ function AppContent() {
     return () => sub.remove();
   }, [actionSheet, drawerOpen, inSubScreen, tab]);
 
+  const clearLocalSession = useCallback(
+    (noticeMessage = '') => {
+      setDrawerOpen(false);
+      setDrawerMounted(false);
+      drawerAnim.setValue(0);
+      setInSubScreen(false);
+      setSeenPostsByGroup({});
+      setActiveMembership(null);
+      setActiveChild(null);
+      setToken(null);
+      setSession(null);
+      setAuthNotice(noticeMessage);
+    },
+    [drawerAnim],
+  );
+
+  useEffect(() => {
+    const onRevoked = (msg?: string) => {
+      clearLocalSession(
+        msg?.trim() ||
+          'تم إنهاء الجلسة (بسبب تحديث الصلاحيات أو تسجيل الخروج). يرجى تسجيل الدخول مجدداً.',
+      );
+    };
+    setUnauthorizedHandler(onRevoked);
+    setSocketRevokedHandler(onRevoked);
+    return () => {
+      setUnauthorizedHandler(null);
+      setSocketRevokedHandler(null);
+    };
+  }, [clearLocalSession]);
+
   function applySession(data: UserContextResponse, newToken?: string) {
+    setAuthNotice('');
     setDrawerOpen(false);
     setDrawerMounted(false);
     drawerAnim.setValue(0);
@@ -313,7 +349,7 @@ function AppContent() {
   }
 
   if (!token || !session) {
-    return <LoginScreen onAuthenticated={applySession} />;
+    return <LoginScreen onAuthenticated={applySession} notice={authNotice} />;
   }
 
   const roles = activeMembership?.roles || [];
@@ -717,13 +753,9 @@ function AppContent() {
               <TouchableOpacity
                 style={styles.drawerLogoutBtn}
                 onPress={() => {
-                  setDrawerOpen(false);
-                  setDrawerMounted(false);
-                  drawerAnim.setValue(0);
-                  setInSubScreen(false);
-                  setSeenPostsByGroup({});
-                  setToken(null);
-                  setSession(null);
+                  const currentToken = token;
+                  clearLocalSession('');
+                  void logoutAppSession(currentToken);
                 }}
               >
                 <Text style={styles.drawerLogoutText}>تسجيل الخروج</Text>

@@ -9,7 +9,10 @@ import { JwtService } from '@nestjs/jwt';
 import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
-import { registerSessionRevocationListener } from '../../core/auth/session-revocation';
+import {
+  registerSchoolDeactivationListener,
+  registerSessionRevocationListener,
+} from '../../core/auth/session-revocation';
 import { buildCorsOptions, getJwtSecret } from '../../core/config/security-config';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -43,6 +46,7 @@ export class CommunicationGateway
   private readonly logger = new Logger(CommunicationGateway.name);
   private readonly connectionChecks = new WeakMap<Socket, Promise<void>>();
   private unsubscribeRevocation?: () => void;
+  private unsubscribeSchoolDeactivation?: () => void;
 
   constructor(
     private readonly jwtService: JwtService,
@@ -53,11 +57,115 @@ export class CommunicationGateway
     this.unsubscribeRevocation = registerSessionRevocationListener(
       (userIds) => this.disconnectUsers(userIds),
     );
+    this.unsubscribeSchoolDeactivation = registerSchoolDeactivationListener(
+      (schoolId) => this.disconnectSchoolSessions(schoolId),
+    );
   }
 
   onModuleDestroy() {
     this.unsubscribeRevocation?.();
     this.unsubscribeRevocation = undefined;
+    this.unsubscribeSchoolDeactivation?.();
+    this.unsubscribeSchoolDeactivation = undefined;
+  }
+
+  /**
+   * Revokes WebSocket access for a deactivated school without disconnecting
+   * multi-school users who still hold active memberships in other active schools.
+   */
+  async disconnectSchoolSessions(schoolId: string): Promise<void> {
+    if (!this.server || !schoolId) return;
+    try {
+      const fetchAll = (this.server as unknown as {
+        fetchSockets?: () => Promise<Array<Socket>>;
+      }).fetchSockets;
+      if (typeof fetchAll !== 'function') return;
+      const sockets = await fetchAll.call(this.server);
+      if (!sockets || sockets.length === 0) return;
+
+      const remainingActiveSchoolsCache = new Map<string, Promise<number>>();
+      const getRemainingActiveSchoolCount = (userId: string) => {
+        let pending = remainingActiveSchoolsCache.get(userId);
+        if (!pending) {
+          pending = this.prisma.schoolMembership.count({
+            where: {
+              userId,
+              isActive: true,
+              schoolId: { not: schoolId },
+              school: { isActive: true },
+            },
+          });
+          remainingActiveSchoolsCache.set(userId, pending);
+        }
+        return pending;
+      };
+
+      await Promise.all(
+        sockets.map(async (socket) => {
+          const pinnedSchoolId =
+            typeof socket.data?.schoolId === 'string' && socket.data.schoolId.trim()
+              ? socket.data.schoolId.trim()
+              : undefined;
+
+          if (pinnedSchoolId === schoolId) {
+            try {
+              socket.emit('session_revoked', {
+                code: 'SCHOOL_DEACTIVATED',
+                schoolId,
+                message: 'تم تعطيل المدرسة، يرجى إعادة تسجيل الدخول',
+              });
+            } catch {
+              // Ignore emit errors on closing sockets
+            }
+            socket.disconnect(true);
+            return;
+          }
+
+          // For multi-school/unpinned sockets, leave rooms belonging to the deactivated school
+          const roomSchools = socket.data?.roomSchools as
+            | Record<string, string>
+            | undefined;
+          let hadRoomInSchool = false;
+          if (roomSchools) {
+            for (const [room, roomSchoolId] of Object.entries(roomSchools)) {
+              if (roomSchoolId === schoolId) {
+                hadRoomInSchool = true;
+                socket.leave(room);
+                delete roomSchools[room];
+              }
+            }
+          }
+
+          const userId = socket.data?.userId as string | undefined;
+          if (!userId || pinnedSchoolId) return;
+
+          const remaining = await getRemainingActiveSchoolCount(userId);
+          if (remaining === 0) {
+            try {
+              socket.emit('session_revoked', {
+                code: 'SCHOOL_DEACTIVATED',
+                schoolId,
+                message: 'تم تعطيل المدرسة، يرجى إعادة تسجيل الدخول',
+              });
+            } catch {
+              // Ignore emit errors on closing sockets
+            }
+            socket.disconnect(true);
+          } else if (hadRoomInSchool) {
+            try {
+              socket.emit('school_deactivated', {
+                code: 'SCHOOL_DEACTIVATED',
+                schoolId,
+              });
+            } catch {
+              // Ignore emit errors
+            }
+          }
+        }),
+      );
+    } catch {
+      this.logger.warn('Unable to revoke WebSocket sessions for deactivated school');
+    }
   }
 
   async disconnectUsers(userIds: readonly string[]): Promise<void> {
@@ -263,6 +371,10 @@ export class CommunicationGateway
 
     const room = `conv:${conversationId}`;
     await client.join(room);
+    client.data.roomSchools = {
+      ...(client.data.roomSchools as Record<string, string> | undefined),
+      [room]: conversation.schoolId,
+    };
     return { ok: true, room };
   }
 
@@ -356,6 +468,10 @@ export class CommunicationGateway
 
     const room = `group:${groupId}`;
     await client.join(room);
+    client.data.roomSchools = {
+      ...(client.data.roomSchools as Record<string, string> | undefined),
+      [room]: group.schoolId,
+    };
     return { ok: true, room };
   }
 

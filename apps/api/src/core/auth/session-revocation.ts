@@ -4,7 +4,12 @@ export type SessionRevocationListener = (
   userIds: readonly string[],
 ) => void | Promise<void>;
 
+export type SchoolDeactivationListener = (
+  schoolId: string,
+) => void | Promise<void>;
+
 const revocationListeners = new Set<SessionRevocationListener>();
+const schoolDeactivationListeners = new Set<SchoolDeactivationListener>();
 
 /**
  * Registers a post-commit listener (e.g. WebSocket gateway) to disconnect active
@@ -17,6 +22,38 @@ export function registerSessionRevocationListener(
   return () => {
     revocationListeners.delete(listener);
   };
+}
+
+/**
+ * Registers a post-commit listener invoked when a school is deactivated so
+ * school-scoped sockets/rooms are revoked without affecting other active schools.
+ */
+export function registerSchoolDeactivationListener(
+  listener: SchoolDeactivationListener,
+): () => void {
+  schoolDeactivationListeners.add(listener);
+  return () => {
+    schoolDeactivationListeners.delete(listener);
+  };
+}
+
+/**
+ * Notifies registered listeners AFTER a school deactivation commits.
+ */
+export function notifySchoolDeactivated(schoolId: string): void {
+  if (!schoolId || typeof schoolId !== 'string') return;
+  for (const listener of schoolDeactivationListeners) {
+    try {
+      const result = listener(schoolId);
+      if (result && typeof (result as Promise<void>).catch === 'function') {
+        (result as Promise<void>).catch(() => {
+          // Best-effort post-commit notification; DB school.isActive remains authoritative.
+        });
+      }
+    } catch {
+      // Best-effort post-commit notification; DB school.isActive remains authoritative.
+    }
+  }
 }
 
 /**

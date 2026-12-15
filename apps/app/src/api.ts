@@ -67,6 +67,28 @@ export interface UserContextResponse {
   children: LinkedChild[];
 }
 
+type UnauthorizedHandler = (message?: string) => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  unauthorizedHandler = handler;
+}
+
+export async function logoutAppSession(token: string | null | undefined): Promise<void> {
+  if (!token) return;
+  try {
+    await fetch(`${API_URL}/auth/logout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch {
+    // Best-effort server-side revocation; caller always clears local session.
+  }
+}
+
 export async function appFetch<T>(
   path: string,
   options: RequestInit & { token?: string; schoolId?: string } = {},
@@ -91,6 +113,13 @@ export async function appFetch<T>(
     const msg = Array.isArray(body?.message)
       ? body.message.join(', ')
       : body?.message || `HTTP ${res.status}`;
+
+    const isPublicAuthEndpoint =
+      path.startsWith('/auth/login') || path.startsWith('/auth/activate-parent');
+    if (res.status === 401 && options.token && !isPublicAuthEndpoint) {
+      unauthorizedHandler?.(msg);
+    }
+
     throw new Error(msg);
   }
 
