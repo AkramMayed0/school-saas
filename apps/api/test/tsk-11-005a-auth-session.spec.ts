@@ -979,3 +979,212 @@ test('Disabling a school revokes access and WS for that school without affecting
   }
 });
 
+// ===========================================================================
+// Real Socket.IO E2E Tests & Tenants Audit / Authorization Tests
+// ===========================================================================
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { io: ioClient } = require(
+  require.resolve('socket.io-client', {
+    paths: [__dirname, process.cwd(), '../app', '../admin-web', '../..'],
+  }),
+) as { io: (url: string, opts: Record<string, unknown>) => any };
+
+function connectRealSocket(
+  token: string,
+  targetSchoolId?: string,
+): Promise<{
+  socket: any;
+  events: Array<{ event: string; payload: unknown }>;
+  disconnected: Promise<string>;
+}> {
+  return new Promise((resolve, reject) => {
+    const events: Array<{ event: string; payload: unknown }> = [];
+    const socket = ioClient(`${baseUrl}/ws/communication`, {
+      auth: targetSchoolId ? { token, schoolId: targetSchoolId } : { token },
+      transports: ['websocket'],
+      reconnection: false,
+      timeout: 5000,
+    });
+    const disconnected = new Promise<string>((resDisc) => {
+      socket.on('disconnect', (reason: string) => resDisc(reason));
+    });
+    socket.on('session_revoked', (payload: unknown) => {
+      events.push({ event: 'session_revoked', payload });
+    });
+    socket.on('school_disabled', (payload: unknown) => {
+      events.push({ event: 'school_disabled', payload });
+    });
+    const timer = setTimeout(() => {
+      socket.disconnect();
+      reject(new Error('Real Socket.IO connection timed out'));
+    }, 5000);
+    socket.on('connect', () => {
+      clearTimeout(timer);
+      resolve({ socket, events, disconnected });
+    });
+    socket.on('connect_error', (err: Error) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+test('Real Socket.IO: student password reset disconnects live socket, blocks reconnect, and revokes REST', async () => {
+  const stuProfile = await prisma.studentProfile.findFirstOrThrow({
+    where: { schoolId: schoolAId },
+    include: { user: { select: { id: true, username: true } } },
+  });
+  await prisma.user.update({
+    where: { id: stuProfile.user.id },
+    data: { passwordHash: await bcrypt.hash('TempStu123!', 10) },
+  });
+  const stuLogin = await http('POST', '/api/auth/login', undefined, undefined, {
+    username: stuProfile.user.username,
+    password: 'TempStu123!',
+  });
+  assert.equal(stuLogin.status, 201);
+  const stuToken = stuLogin.body.accessToken as string;
+
+  const conn = await connectRealSocket(stuToken, schoolAId);
+  try {
+    const resetRes = await http(
+      'POST',
+      `/api/school-admin/students/${stuProfile.id}/reset-password`,
+      adminAToken,
+      schoolAId,
+      { newPassword: 'NewRealStu123!' },
+    );
+    assert.equal(resetRes.status, 201);
+    await conn.disconnected;
+    assert.ok(conn.events.some((e) => e.event === 'session_revoked'));
+    assert.equal((await http('GET', '/api/auth/me', stuToken)).status, 401);
+
+    // Reconnect attempt with revoked token must fail
+    await assert.rejects(() => connectRealSocket(stuToken, schoolAId));
+  } finally {
+    conn.socket.disconnect();
+  }
+});
+
+test('Real Socket.IO: multi-device logout disconnects all devices, handles concurrent requests, and blocks reconnect', async () => {
+  const multiUser = await prisma.user.findUniqueOrThrow({
+    where: { id: multiSchoolUserId },
+    select: { username: true },
+  });
+  const login1 = await http('POST', '/api/auth/login', undefined, undefined, {
+    username: multiUser.username,
+    password: 'TestPass123!',
+  });
+  const login2 = await http('POST', '/api/auth/login', undefined, undefined, {
+    username: multiUser.username,
+    password: 'TestPass123!',
+  });
+  assert.equal(login1.status, 201);
+  assert.equal(login2.status, 201);
+  const tokenDev1 = login1.body.accessToken as string;
+  const tokenDev2 = login2.body.accessToken as string;
+
+  const dev1 = await connectRealSocket(tokenDev1, schoolAId);
+  const dev2 = await connectRealSocket(tokenDev2, schoolBId);
+  try {
+    const [logoutRes, ...concurrentReads] = await Promise.all([
+      http('POST', '/api/auth/logout', tokenDev1),
+      http('GET', '/api/auth/me', tokenDev2),
+      http('GET', '/api/auth/me', tokenDev2),
+    ]);
+    assert.equal(logoutRes.status, 201);
+    for (const r of concurrentReads) {
+      assert.ok([200, 401].includes(r.status));
+    }
+
+    await Promise.all([dev1.disconnected, dev2.disconnected]);
+    assert.ok(dev1.events.some((e) => e.event === 'session_revoked'));
+    assert.ok(dev2.events.some((e) => e.event === 'session_revoked'));
+
+    assert.equal((await http('GET', '/api/auth/me', tokenDev1)).status, 401);
+    assert.equal((await http('GET', '/api/auth/me', tokenDev2)).status, 401);
+    await assert.rejects(() => connectRealSocket(tokenDev2, schoolBId));
+  } finally {
+    dev1.socket.disconnect();
+    dev2.socket.disconnect();
+  }
+});
+
+test('Real Socket.IO: disabling School A disconnects School A socket while keeping School B socket connected', async () => {
+  const multiUser = await prisma.user.findUniqueOrThrow({
+    where: { id: multiSchoolUserId },
+    select: { username: true },
+  });
+  const loginRes = await http('POST', '/api/auth/login', undefined, undefined, {
+    username: multiUser.username,
+    password: 'TestPass123!',
+  });
+  assert.equal(loginRes.status, 201);
+  const token = loginRes.body.accessToken as string;
+
+  const connA = await connectRealSocket(token, schoolAId);
+  const connB = await connectRealSocket(token, schoolBId);
+  try {
+    // Negative test: non-super-admin cannot disable school
+    const forbiddenDisable = await http(
+      'PATCH',
+      `/api/tenants/schools/${schoolAId}/status`,
+      adminAToken,
+      schoolAId,
+      { isActive: false },
+    );
+    assert.equal(forbiddenDisable.status, 403);
+
+    // Super admin disables School A -> transactional AuditLog + School A WS disconnect
+    const disableRes = await http(
+      'PATCH',
+      `/api/tenants/schools/${schoolAId}/status`,
+      superAdminToken,
+      undefined,
+      { isActive: false },
+    );
+    assert.equal(disableRes.status, 200);
+    await connA.disconnected;
+    assert.ok(connA.events.some((e) => e.event === 'school_disabled'));
+    assert.equal(connB.socket.connected, true);
+
+    const auditEntry = await prisma.auditLog.findFirst({
+      where: { schoolId: schoolAId, action: 'SCHOOL_DISABLED', entityType: 'School', entityId: schoolAId },
+      orderBy: { createdAt: 'desc' },
+    });
+    assert.ok(auditEntry);
+    assert.ok(auditEntry.actorUserId);
+    assert.deepEqual((auditEntry.metadata as any).before, { isActive: true });
+    assert.deepEqual((auditEntry.metadata as any).after, { isActive: false });
+
+    // Reconnect to disabled School A must fail, while School B remains accessible
+    await assert.rejects(() => connectRealSocket(token, schoolAId));
+    assert.equal((await http('GET', '/api/custom-fields?entityType=STUDENT', token, schoolBId)).status, 200);
+  } finally {
+    connA.socket.disconnect();
+    connB.socket.disconnect();
+    await prisma.school.update({ where: { id: schoolAId }, data: { isActive: true } });
+  }
+});
+
+test('TenantsService.updateSchoolStatus rolls back isActive change if AuditLog write fails', async () => {
+  const { TenantsService } = await import('../src/core/tenants/tenants.service');
+  const { AuditLogService } = await import('../src/core/audit-log/audit-log.service');
+  const tenantsService = app.get(TenantsService);
+  const auditLogService = app.get(AuditLogService);
+  const originalLog = auditLogService.log.bind(auditLogService);
+  auditLogService.log = async () => {
+    throw new Error('INJECTED_SCHOOL_STATUS_AUDIT_FAILURE');
+  };
+  try {
+    await assert.rejects(
+      () => tenantsService.updateSchoolStatus(schoolAId, false, { actorUserId: adminAId }),
+      /INJECTED_SCHOOL_STATUS_AUDIT_FAILURE/,
+    );
+    const school = await prisma.school.findUniqueOrThrow({ where: { id: schoolAId } });
+    assert.equal(school.isActive, true);
+  } finally {
+    auditLogService.log = originalLog;
+  }
+});
+

@@ -77,9 +77,16 @@ export class ApiError extends Error {
   }
 }
 
-let unauthorizedHandler: (() => void) | null = null;
+let unauthorizedHandler: ((failedToken?: string) => void) | null = null;
+let activeSessionToken: string | null = null;
 
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
+export function setActiveSessionToken(token: string | null): void {
+  activeSessionToken = token;
+}
+
+export function setUnauthorizedHandler(
+  handler: ((failedToken?: string) => void) | null,
+): void {
   unauthorizedHandler = handler;
 }
 
@@ -107,8 +114,13 @@ export async function appFetch<T>(
     const msg = Array.isArray(body?.message)
       ? body.message.join(', ')
       : body?.message || `HTTP ${res.status}`;
-    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/logout') {
-      unauthorizedHandler?.();
+    const isPublicAuthPath = path === '/auth/login' || path === '/auth/logout';
+    const isSameActiveSession =
+      Boolean(options.token) &&
+      activeSessionToken !== null &&
+      options.token === activeSessionToken;
+    if (res.status === 401 && !isPublicAuthPath && isSameActiveSession) {
+      unauthorizedHandler?.(options.token);
     }
     throw new ApiError(res.status, msg);
   }

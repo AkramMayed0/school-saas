@@ -1,8 +1,9 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ModuleKey, Prisma, SchoolRole } from '@prisma/client';
 import { normalizeMinistryPermissions } from '@school-saas/shared';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditLogService } from '../audit-log/audit-log.service';
 import {
   notifySchoolDisabled,
   notifyUsersRevoked,
@@ -17,7 +18,10 @@ import {
 
 @Injectable()
 export class TenantsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditLog: AuditLogService,
+  ) {}
 
   async listModuleCatalog() {
     return this.prisma.moduleDefinition.findMany({
@@ -115,15 +119,43 @@ export class TenantsService {
     });
   }
 
-  async updateSchoolStatus(schoolId: string, isActive: boolean) {
-    const existing = await this.prisma.school.findUnique({ where: { id: schoolId } });
-    if (!existing) {
-      throw new NotFoundException('School not found');
+  async updateSchoolStatus(
+    schoolId: string,
+    isActive: boolean,
+    actor: { actorUserId: string; ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    if (!actor?.actorUserId) {
+      throw new BadRequestException('Audit actor context is required');
     }
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.school.findUnique({ where: { id: schoolId } });
+      if (!existing) {
+        throw new NotFoundException('School not found');
+      }
 
-    const updated = await this.prisma.school.update({
-      where: { id: schoolId },
-      data: { isActive },
+      const row = await tx.school.update({
+        where: { id: schoolId },
+        data: { isActive },
+      });
+
+      await this.auditLog.log(
+        {
+          schoolId,
+          actorUserId: actor.actorUserId,
+          action: isActive ? 'SCHOOL_ENABLED' : 'SCHOOL_DISABLED',
+          entityType: 'School',
+          entityId: schoolId,
+          metadata: {
+            before: { isActive: existing.isActive },
+            after: { isActive: row.isActive },
+          },
+          ipAddress: actor?.ipAddress ?? null,
+          userAgent: actor?.userAgent ?? null,
+        },
+        tx,
+      );
+
+      return row;
     });
 
     if (!isActive) {
