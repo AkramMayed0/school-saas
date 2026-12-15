@@ -100,7 +100,11 @@ export class CommunicationGateway
       } catch {
         // Ignore emit errors on closing sockets
       }
-      socket.disconnect(true);
+      if ('nsp' in socket) {
+        setTimeout(() => socket.disconnect(true), 25);
+      } else {
+        socket.disconnect(true);
+      }
     }
     this.schoolSockets.delete(schoolId);
   }
@@ -119,7 +123,11 @@ export class CommunicationGateway
         } catch {
           // Ignore emit errors on closing sockets
         }
-        socket.disconnect(true);
+        if ('nsp' in socket) {
+          setTimeout(() => socket.disconnect(true), 25);
+        } else {
+          socket.disconnect(true);
+        }
       }
     } catch {
       this.logger.warn('Unable to disconnect revoked WebSocket sessions');

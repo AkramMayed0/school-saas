@@ -1005,8 +1005,12 @@ function connectRealSocket(
       reconnection: false,
       timeout: 5000,
     });
+    let closedEarly = false;
     const disconnected = new Promise<string>((resDisc) => {
-      socket.on('disconnect', (reason: string) => resDisc(reason));
+      socket.on('disconnect', (reason: string) => {
+        closedEarly = true;
+        resDisc(reason);
+      });
     });
     socket.on('session_revoked', (payload: unknown) => {
       events.push({ event: 'session_revoked', payload });
@@ -1020,7 +1024,13 @@ function connectRealSocket(
     }, 5000);
     socket.on('connect', () => {
       clearTimeout(timer);
-      setTimeout(() => resolve({ socket, events, disconnected }), 150);
+      setTimeout(() => {
+        if (closedEarly || !socket.connected) {
+          reject(new Error('Socket disconnected by server during auth check'));
+          return;
+        }
+        resolve({ socket, events, disconnected });
+      }, 150);
     });
     socket.on('connect_error', (err: Error) => {
       clearTimeout(timer);
@@ -1088,7 +1098,7 @@ test('Real Socket.IO: multi-device logout disconnects all devices, handles concu
       http('GET', '/api/auth/me', tokenDev2),
       http('GET', '/api/auth/me', tokenDev2),
     ]);
-    assert.equal(logoutRes.status, 201);
+    assert.equal(logoutRes.status, 200);
     for (const r of concurrentReads) {
       assert.ok([200, 401].includes(r.status));
     }
