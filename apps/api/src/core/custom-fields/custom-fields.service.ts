@@ -347,15 +347,6 @@ export class CustomFieldsService {
     const verifiedActor = this.requireActor(actor);
     this.assertSupportedEntity(dto.entityType);
 
-    const activeCount = await this.prisma.customFieldDefinition.count({
-      where: { schoolId, entityType: dto.entityType, isActive: true },
-    });
-    if (activeCount >= MAX_CUSTOM_FIELDS_PER_ENTITY) {
-      throw new BadRequestException(
-        `Maximum ${MAX_CUSTOM_FIELDS_PER_ENTITY} active custom fields allowed per entity`,
-      );
-    }
-
     const cleanOptions = this.validateOptionsForType(dto.fieldType, dto.options);
     const cleanRules = this.validateValidationRules(
       dto.fieldType,
@@ -403,6 +394,14 @@ export class CustomFieldsService {
       return this.prisma.$transaction(
         async (tx) => {
           await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
+          const activeCount = await tx.customFieldDefinition.count({
+            where: { schoolId, entityType: dto.entityType, isActive: true },
+          });
+          if (activeCount >= MAX_CUSTOM_FIELDS_PER_ENTITY) {
+            throw new BadRequestException(
+              `Maximum ${MAX_CUSTOM_FIELDS_PER_ENTITY} active custom fields allowed per entity`,
+            );
+          }
           let resolvedKey = forcedKey ?? baseKey;
           if (!forcedKey) {
             const existing = await tx.customFieldDefinition.findUnique({
@@ -572,6 +571,27 @@ export class CustomFieldsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      if (dto.isActive === true) {
+        await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
+        const current = await tx.customFieldDefinition.findFirst({
+          where: { id, schoolId },
+          select: { isActive: true, entityType: true },
+        });
+        if (!current) {
+          throw new NotFoundException('Custom field definition not found');
+        }
+        if (!current.isActive) {
+          const activeCount = await tx.customFieldDefinition.count({
+            where: { schoolId, entityType: current.entityType, isActive: true },
+          });
+          if (activeCount >= MAX_CUSTOM_FIELDS_PER_ENTITY) {
+            throw new BadRequestException(
+              `Maximum ${MAX_CUSTOM_FIELDS_PER_ENTITY} active custom fields allowed per entity`,
+            );
+          }
+        }
+      }
+
       const updated = await tx.customFieldDefinition.update({
         where: { id, schoolId },
         data: {
@@ -824,6 +844,12 @@ export class CustomFieldsService {
     });
   }
 
+  /**
+   * Applies a built-in field preset atomically under a School row lock.
+   * Rejects the entire operation with BadRequestException if creating the
+   * missing preset fields would exceed MAX_CUSTOM_FIELDS_PER_ENTITY active fields.
+   * Re-applying an already-present preset (0 new fields) succeeds with no audit log.
+   */
   async applyPreset(
     schoolId: string,
     dto: ApplyPresetDto,
@@ -841,15 +867,25 @@ export class CustomFieldsService {
       await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
       const existing = await tx.customFieldDefinition.findMany({
         where: { schoolId, entityType: dto.entityType },
-        select: { key: true, sortOrder: true },
+        select: { key: true, sortOrder: true, isActive: true },
       });
       const existingKeys = new Set(existing.map((e) => e.key));
+      const existingActiveCount = existing.filter((e) => e.isActive).length;
+      const fieldsToCreate = preset.fields.filter((tpl) => !existingKeys.has(tpl.key));
+      if (
+        fieldsToCreate.length > 0 &&
+        existingActiveCount + fieldsToCreate.length > MAX_CUSTOM_FIELDS_PER_ENTITY
+      ) {
+        const remaining = Math.max(0, MAX_CUSTOM_FIELDS_PER_ENTITY - existingActiveCount);
+        throw new BadRequestException(
+          `Applying preset requires ${fieldsToCreate.length} active custom field slot(s), but only ${remaining} of ${MAX_CUSTOM_FIELDS_PER_ENTITY} remain`,
+        );
+      }
       let nextOrder =
         existing.reduce((max, e) => Math.max(max, e.sortOrder), -1) + 1;
 
       const inserted: CustomFieldDefinition[] = [];
-      for (const tpl of preset.fields) {
-        if (existingKeys.has(tpl.key)) continue;
+      for (const tpl of fieldsToCreate) {
         await tx.$executeRawUnsafe('SAVEPOINT preset_field');
         try {
           const row = await tx.customFieldDefinition.create({
