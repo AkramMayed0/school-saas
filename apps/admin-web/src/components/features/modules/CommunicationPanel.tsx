@@ -178,7 +178,7 @@ export function CommunicationPanel({
   }, [activeConvId, openConv]);
 
   useEffect(() => {
-    const socket = createCommunicationSocket();
+    const socket = createCommunicationSocket(schoolId);
     if (!socket) return;
     if (activeConvId) {
       socket.emit('join_conversation', activeConvId);
