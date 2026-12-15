@@ -45,6 +45,7 @@ export class CommunicationGateway
   server!: Server;
   private readonly logger = new Logger(CommunicationGateway.name);
   private readonly connectionChecks = new WeakMap<Socket, Promise<void>>();
+  private readonly schoolSockets = new Map<string, Set<Socket>>();
   private unsubscribeRevocation?: () => void;
   private unsubscribeSchoolRevocation?: () => void;
 
@@ -69,25 +70,39 @@ export class CommunicationGateway
     this.unsubscribeSchoolRevocation = undefined;
   }
 
-  async disconnectSchoolSessions(schoolId: string): Promise<void> {
-    if (!this.server || !schoolId) return;
-    try {
-      const sockets = await this.server.in(`school:${schoolId}`).fetchSockets();
-      for (const socket of sockets) {
-        try {
-          socket.emit('school_disabled', {
-            schoolId,
-            code: 'SCHOOL_DISABLED',
-            message: 'تم تعطيل المدرسة',
-          });
-        } catch {
-          // Ignore emit errors on closing sockets
-        }
-        socket.disconnect(true);
-      }
-    } catch {
-      this.logger.warn('Unable to disconnect disabled school WebSocket sessions');
+  private trackSchoolSocket(schoolId: string, client: Socket): void {
+    let set = this.schoolSockets.get(schoolId);
+    if (!set) {
+      set = new Set<Socket>();
+      this.schoolSockets.set(schoolId, set);
     }
+    set.add(client);
+  }
+
+  async disconnectSchoolSessions(schoolId: string): Promise<void> {
+    if (!schoolId) return;
+    const targets = new Set<any>(this.schoolSockets.get(schoolId) ?? []);
+    if (this.server) {
+      try {
+        const fetched = await this.server.in(`school:${schoolId}`).fetchSockets();
+        for (const s of fetched) targets.add(s);
+      } catch {
+        // Ignore adapter fetch errors when server is mocked/closing
+      }
+    }
+    for (const socket of targets) {
+      try {
+        socket.emit('school_disabled', {
+          schoolId,
+          code: 'SCHOOL_DISABLED',
+          message: 'تم تعطيل المدرسة',
+        });
+      } catch {
+        // Ignore emit errors on closing sockets
+      }
+      socket.disconnect(true);
+    }
+    this.schoolSockets.delete(schoolId);
   }
 
   async disconnectUsers(userIds: readonly string[]): Promise<void> {
@@ -163,7 +178,7 @@ export class CommunicationGateway
           return;
         }
         client.data.schoolId = handshakeSchoolId;
-        client.join(`school:${handshakeSchoolId}`);
+        this.trackSchoolSocket(handshakeSchoolId, client);
       }
       client.data.userId = user.id;
       client.data.tokenVersion = payload.tv ?? 0;
@@ -174,8 +189,13 @@ export class CommunicationGateway
     }
   }
 
-  handleDisconnect(_client: Socket) {
-    // Cleanup handled automatically by Socket.io
+  handleDisconnect(client: Socket) {
+    for (const [schoolId, set] of this.schoolSockets.entries()) {
+      set.delete(client);
+      if (set.size === 0) {
+        this.schoolSockets.delete(schoolId);
+      }
+    }
   }
 
   private async getCurrentUserId(client: {
@@ -294,7 +314,7 @@ export class CommunicationGateway
 
     const room = `conv:${conversationId}`;
     await client.join(room);
-    await client.join(`school:${conversation.schoolId}`);
+    this.trackSchoolSocket(conversation.schoolId, client);
     return { ok: true, room };
   }
 
@@ -388,7 +408,7 @@ export class CommunicationGateway
 
     const room = `group:${groupId}`;
     await client.join(room);
-    await client.join(`school:${group.schoolId}`);
+    this.trackSchoolSocket(group.schoolId, client);
     return { ok: true, room };
   }
 
