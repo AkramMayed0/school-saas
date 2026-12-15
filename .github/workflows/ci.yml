@@ -143,8 +143,8 @@ jobs:
             const conn = await mysql.createConnection(process.env.SOURCE_MYSQL_URL);
             const now = new Date('2026-02-01T12:30:00.000Z');
             await conn.query(
-              'INSERT INTO ModuleDefinition (`key`, nameAr, nameEn, isCore, monthlyPrice, sortOrder) VALUES (?, ?, ?, ?, ?, ?)',
-              ['COMMUNICATION', 'التواصل', 'Communication', 1, '49.50', 1],
+              'INSERT INTO ModuleDefinition (`key`, nameAr, nameEn, description, monthlyPrice) VALUES (?, ?, ?, ?, ?)',
+              ['COMMUNICATION', 'التواصل', 'Communication', 'وصف التواصل', '49.50'],
             );
             await conn.query(
               'INSERT INTO School (id, name, slug, code, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
