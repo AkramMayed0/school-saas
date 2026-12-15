@@ -1,15 +1,39 @@
 import {
+  CallHandler,
   CanActivate,
   ExecutionContext,
   HttpException,
   HttpStatus,
   Inject,
   Injectable,
+  NestInterceptor,
   Optional,
   SetMetadata,
 } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
+import { Observable } from 'rxjs';
+import { JwtAuthGuard } from './jwt-auth.guard';
+
+/**
+ * OD-04 Compatibility Analysis — Hardened RateLimitGuard vs @nestjs/throttler:
+ * 1. Guard Lifecycle & Multi-Tenant NAT Isolation:
+ *    In this codebase, JwtAuthGuard and RolesGuard are attached at controller/handler level
+ *    rather than globally. Registering @nestjs/throttler's ThrottlerGuard as APP_GUARD runs
+ *    BEFORE JwtAuthGuard/RolesGuard, leaving req.user and verified req.schoolId undefined so
+ *    all school users behind a shared NAT IP collide in one bucket unless ThrottlerGuard is
+ *    heavily overridden.
+ * 2. Zero Extra Dependencies & Test Compatibility:
+ *    @nestjs/throttler is not installed in apps/api/package.json or pnpm-lock.yaml. Retaining
+ *    the hardened RateLimitGuard keeps full compatibility with NestJS 11 and `node --test`
+ *    (including existing unit tests that instantiate `new RateLimitGuard(reflector)` directly)
+ *    without lockfile churn.
+ * 3. Pluggable Distributed Storage Path (Post-R0 Gate):
+ *    RateLimitGuard delegates counting to the `RateLimitStore` interface (bound via
+ *    `RATE_LIMIT_STORE` in the global `RateLimitModule`). R0 uses a single process-wide
+ *    `InMemoryRateLimitStore`; before any multi-instance production deployment, swapping
+ *    `RATE_LIMIT_STORE` to a Redis/distributed implementation requires no controller changes.
+ */
 
 export const RATE_LIMIT_KEY = 'rate_limit_config';
 export const RATE_LIMIT_STORE = 'RATE_LIMIT_STORE';
@@ -20,6 +44,7 @@ export type RateLimitProfile =
   | 'SENSITIVE_WRITE'
   | 'SENSITIVE_READ'
   | 'MESSAGING_WRITE'
+  | 'EXPORT_IMPORT'
   | 'DEFAULT_API';
 
 export interface RateLimitConfig {
@@ -34,6 +59,7 @@ export const RATE_LIMIT_POLICIES: Record<RateLimitProfile, RateLimitConfig> = {
   SENSITIVE_WRITE: { limit: 20, ttlSeconds: 60, profile: 'SENSITIVE_WRITE' },
   SENSITIVE_READ: { limit: 60, ttlSeconds: 60, profile: 'SENSITIVE_READ' },
   MESSAGING_WRITE: { limit: 30, ttlSeconds: 60, profile: 'MESSAGING_WRITE' },
+  EXPORT_IMPORT: { limit: 20, ttlSeconds: 60, profile: 'EXPORT_IMPORT' },
   DEFAULT_API: { limit: 120, ttlSeconds: 60, profile: 'DEFAULT_API' },
 };
 
@@ -55,7 +81,7 @@ export interface BucketEntry {
 
 /**
  * Storage abstraction for rate limiting (OD-04).
- * R0 uses InMemoryRateLimitStore (single-instance only).
+ * R0 uses a single process-wide InMemoryRateLimitStore (single-instance only).
  * Distributed Rate Limiting (e.g. Redis-backed RateLimitStore) is a mandatory
  * prerequisite before any multi-instance production deployment.
  */
@@ -64,8 +90,9 @@ export interface RateLimitStore {
   reset?(): void;
 }
 
-const MAX_BUCKETS = 10_000;
+export const MAX_BUCKETS = 10_000;
 const PRUNE_THRESHOLD = 1_000;
+const MAX_TRUSTED_PROXY_HOPS = 10;
 
 export class InMemoryRateLimitStore implements RateLimitStore {
   private readonly buckets = new Map<string, BucketEntry>();
@@ -114,7 +141,14 @@ export class InMemoryRateLimitStore implements RateLimitStore {
   }
 }
 
-const RATE_LIMIT_DEFERRED = Symbol('rate_limit_deferred');
+/**
+ * Process-wide default in-memory store singleton (R0 single-instance, OD-04).
+ * Ensures that even if NestJS creates module-scoped guard instances for
+ * @UseGuards(RateLimitGuard), all modules share one unified store and one
+ * process-wide MAX_BUCKETS memory cap.
+ */
+export const DEFAULT_RATE_LIMIT_STORE = new InMemoryRateLimitStore();
+
 const RATE_LIMIT_EXECUTED = Symbol('rate_limit_executed');
 
 interface RateLimitRequest {
@@ -128,7 +162,6 @@ interface RateLimitRequest {
   route?: { path?: string };
   headers?: Record<string, string | string[] | undefined>;
   socket?: { remoteAddress?: string };
-  [RATE_LIMIT_DEFERRED]?: boolean;
   [RATE_LIMIT_EXECUTED]?: boolean;
 }
 
@@ -140,15 +173,45 @@ function parsePositiveIntEnv(name: string): number | undefined {
 }
 
 /**
- * In-memory fixed-window rate limiter (R0 single-instance, OD-04) keyed by
+ * Parses TRUST_PROXY into the exact number of trusted reverse-proxy hops.
+ * - Unset / 'false' / '0' / invalid -> 0 (ignore X-Forwarded-For completely)
+ * - 'true' -> 1 (trust 1 outermost reverse proxy hop from the right)
+ * - Positive integer N -> N trusted hops from the right (capped at MAX_TRUSTED_PROXY_HOPS)
+ */
+export function parseTrustedProxyHops(raw = process.env.TRUST_PROXY): number {
+  if (!raw) return 0;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'false' || normalized === '0') return 0;
+  if (normalized === 'true') return 1;
+  if (/^\d+$/.test(normalized)) {
+    const hops = Number.parseInt(normalized, 10);
+    return hops > 0 ? Math.min(hops, MAX_TRUSTED_PROXY_HOPS) : 0;
+  }
+  return 0;
+}
+
+function normalizeIp(ip: string): string {
+  const normalized = ip.trim().toLowerCase();
+  if (normalized.startsWith('::ffff:')) {
+    return normalized.slice(7);
+  }
+  return normalized;
+}
+
+/**
+ * Process-wide fixed-window rate limiter (R0 single-instance, OD-04) keyed by
  * route + authenticated user + verified schoolId (never untrusted headers) + client IP.
  *
- * - Bounded to MAX_BUCKETS to prevent unbounded memory growth.
- * - Ignores X-Forwarded-For unless TRUST_PROXY=true is explicitly configured.
+ * - Bounded to MAX_BUCKETS via a single shared store (provided by @Global() RateLimitModule).
+ * - Ignores X-Forwarded-For unless TRUST_PROXY is enabled, and when enabled selects the
+ *   client IP by counting trusted proxy hops from the RIGHT so spoofed left-side entries
+ *   cannot bypass rate limits.
  * - Never reads untrusted req.headers['x-school-id'] to prevent bucket-key spoofing.
- * - When registered globally via APP_GUARD, defers execution on routes that declare
- *   @UseGuards(..., RateLimitGuard) so rate limiting runs after JwtAuthGuard/RolesGuard
- *   without double-counting.
+ * - When registered globally via APP_GUARD + RateLimitInterceptor (APP_INTERCEPTOR):
+ *   - Public routes are enforced immediately in APP_GUARD.
+ *   - Authenticated routes defer until JwtAuthGuard/RolesGuard populate req.user and
+ *     verified req.schoolId, then enforce via explicit @UseGuards(..., RateLimitGuard)
+ *     or RateLimitInterceptor, preventing NAT-IP bucket sharing without double-counting.
  */
 @Injectable()
 export class RateLimitGuard implements CanActivate {
@@ -160,25 +223,24 @@ export class RateLimitGuard implements CanActivate {
     @Optional() @Inject(RATE_LIMIT_STORE) store?: RateLimitStore,
   ) {
     this.reflector = reflector ?? new Reflector();
-    this.store = store ?? new InMemoryRateLimitStore();
+    this.store = store ?? DEFAULT_RATE_LIMIT_STORE;
   }
 
   canActivate(context: ExecutionContext): boolean {
+    if (typeof context.getType === 'function' && context.getType() !== 'http') {
+      return true;
+    }
+    return this.enforce(context);
+  }
+
+  /**
+   * Enforces the resolved rate-limit policy for the current HTTP request exactly once.
+   * Called directly by RateLimitGuard (for public and explicitly guarded routes) and by
+   * RateLimitInterceptor (for authenticated routes that did not attach RateLimitGuard).
+   */
+  enforce(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<RateLimitRequest>();
-    if (!req) {
-      return true;
-    }
-
-    // Prevent double-counting if RateLimitGuard is attached at multiple scopes
-    if (req[RATE_LIMIT_EXECUTED]) {
-      return true;
-    }
-
-    // When invoked as APP_GUARD before controller/handler guards, defer to the
-    // explicit @UseGuards(..., RateLimitGuard) so JwtAuthGuard & RolesGuard populate
-    // req.user and verified req.schoolId first.
-    if (!req[RATE_LIMIT_DEFERRED] && this.isExplicitlyAttached(context)) {
-      req[RATE_LIMIT_DEFERRED] = true;
+    if (!req || req[RATE_LIMIT_EXECUTED]) {
       return true;
     }
 
@@ -219,6 +281,10 @@ export class RateLimitGuard implements CanActivate {
     }
 
     return true;
+  }
+
+  getStore(): RateLimitStore {
+    return this.store;
   }
 
   resetStore(): void {
@@ -275,7 +341,7 @@ export class RateLimitGuard implements CanActivate {
     return `${method}:${routePath}:${userId}:${schoolId}:${ip}`;
   }
 
-  private isExplicitlyAttached(context: ExecutionContext): boolean {
+  private getDeclaredGuards(context: ExecutionContext): unknown[] {
     const handler = context.getHandler?.();
     const cls = context.getClass?.();
     const handlerGuards =
@@ -287,26 +353,96 @@ export class RateLimitGuard implements CanActivate {
         ? (Reflect.getMetadata(GUARDS_METADATA, cls) as unknown[] | undefined)
         : undefined;
 
-    const containsRateLimitGuard = (guards?: unknown[]) =>
-      Array.isArray(guards) &&
-      guards.some((g) => g === RateLimitGuard || g instanceof RateLimitGuard);
+    return [
+      ...(Array.isArray(classGuards) ? classGuards : []),
+      ...(Array.isArray(handlerGuards) ? handlerGuards : []),
+    ];
+  }
 
-    return (
-      containsRateLimitGuard(handlerGuards) ||
-      containsRateLimitGuard(classGuards)
+  isExplicitlyAttached(context: ExecutionContext): boolean {
+    return this.getDeclaredGuards(context).some(
+      (g) => g === RateLimitGuard || g instanceof RateLimitGuard,
     );
   }
 
+  hasAuthGuard(context: ExecutionContext): boolean {
+    return this.getDeclaredGuards(context).some((g) => {
+      if (g === JwtAuthGuard || g instanceof JwtAuthGuard) {
+        return true;
+      }
+      const name =
+        typeof g === 'function'
+          ? g.name
+          : g && typeof g === 'object'
+            ? g.constructor?.name
+            : '';
+      return /AuthGuard$/i.test(name || '');
+    });
+  }
+
   private resolveClientIp(req: RateLimitRequest): string {
-    if (process.env.TRUST_PROXY === 'true') {
+    const hops = parseTrustedProxyHops(process.env.TRUST_PROXY);
+    if (hops > 0) {
       const forwarded = req.headers?.['x-forwarded-for'];
-      const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-        ?.split(',')[0]
-        ?.trim();
-      if (first) {
-        return first;
+      const raw = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
+      if (raw) {
+        const chain = raw
+          .split(',')
+          .map((part) => normalizeIp(part))
+          .filter(Boolean);
+        // Only trust X-Forwarded-For when at least `hops` proxies appended entries;
+        // if fewer entries exist than configured hops, fail closed to socket remoteAddress.
+        if (chain.length >= hops) {
+          // Select client IP by counting trusted proxy hops from the RIGHT so
+          // attacker-injected entries on the left cannot spoof client identity.
+          const idx = chain.length - hops;
+          return chain[idx];
+        }
       }
     }
-    return req.ip || req.socket?.remoteAddress || 'unknown';
+    return normalizeIp(req.socket?.remoteAddress || req.ip || 'unknown');
+  }
+}
+
+/**
+ * Global pre-auth guard registered as APP_GUARD in RateLimitModule.
+ * - Enforces rate limits immediately on public routes that do not declare RateLimitGuard.
+ * - Defers routes that explicitly declare RateLimitGuard or an auth guard (JwtAuthGuard)
+ *   so rate limiting runs after authentication populates req.user and verified req.schoolId.
+ * Kept separate from RateLimitGuard so standalone @UseGuards(RateLimitGuard) never fails open.
+ */
+@Injectable()
+export class GlobalRateLimitGuard implements CanActivate {
+  constructor(private readonly rateLimitGuard: RateLimitGuard) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    if (typeof context.getType === 'function' && context.getType() !== 'http') {
+      return true;
+    }
+    if (
+      this.rateLimitGuard.isExplicitlyAttached(context) ||
+      this.rateLimitGuard.hasAuthGuard(context)
+    ) {
+      return true;
+    }
+    return this.rateLimitGuard.enforce(context);
+  }
+}
+
+/**
+ * Post-auth global interceptor that enforces rate limiting on authenticated routes
+ * which did not explicitly attach RateLimitGuard in @UseGuards(...).
+ * Runs after JwtAuthGuard and RolesGuard have populated req.user and verified req.schoolId,
+ * guaranteeing per-user isolation behind shared school NAT IPs.
+ */
+@Injectable()
+export class RateLimitInterceptor implements NestInterceptor {
+  constructor(private readonly rateLimitGuard: RateLimitGuard) {}
+
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    if (context.getType() === 'http') {
+      this.rateLimitGuard.enforce(context);
+    }
+    return next.handle();
   }
 }
