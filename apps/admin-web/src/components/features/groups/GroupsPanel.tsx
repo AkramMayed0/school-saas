@@ -221,7 +221,7 @@ export function GroupsPanel({
 
   useEffect(() => {
     if (!activeGroupId) return;
-    const socket = createCommunicationSocket();
+    const socket = createCommunicationSocket(schoolId);
     if (!socket) return;
     socket.emit('join_group', activeGroupId);
 
@@ -255,7 +255,7 @@ export function GroupsPanel({
     return () => {
       socket.disconnect();
     };
-  }, [activeGroupId]);
+  }, [activeGroupId, schoolId]);
 
   async function handleCreateGroup(e: React.FormEvent) {
     e.preventDefault();

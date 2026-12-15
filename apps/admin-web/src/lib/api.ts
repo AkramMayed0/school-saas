@@ -76,7 +76,9 @@ export async function logoutSession(): Promise<void> {
         },
       });
     } catch {
-      // Best-effort server-side invalidation; always clear local session below.
+      // Best-effort server-side revocation: if the client is offline, local session
+      // state is cleared immediately, while server-side revocation only happens
+      // when POST /auth/logout reaches the API.
     }
   }
   clearSession();
@@ -108,11 +110,12 @@ export async function apiFetch<T>(
   options: RequestInit & { schoolId?: string } = {},
 ): Promise<T> {
   const session = getSession();
+  const requestToken = session?.accessToken;
   const headers = new Headers(options.headers || {});
   headers.set('Content-Type', 'application/json');
 
-  if (session?.accessToken) {
-    headers.set('Authorization', `Bearer ${session.accessToken}`);
+  if (requestToken) {
+    headers.set('Authorization', `Bearer ${requestToken}`);
   }
   if (options.schoolId) {
     headers.set('x-school-id', options.schoolId);
@@ -132,7 +135,13 @@ export async function apiFetch<T>(
 
     const isPublicAuthEndpoint =
       path.startsWith('/auth/login') || path.startsWith('/auth/activate-parent');
-    if (res.status === 401 && session?.accessToken && !isPublicAuthEndpoint) {
+    const currentToken = getSession()?.accessToken;
+    if (
+      res.status === 401 &&
+      requestToken &&
+      currentToken === requestToken &&
+      !isPublicAuthEndpoint
+    ) {
       handleSessionInvalidated();
     }
 
