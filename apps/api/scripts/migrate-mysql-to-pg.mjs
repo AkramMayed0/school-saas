@@ -141,7 +141,7 @@ export function computeTableContentDigest(rows, columns) {
 /**
  * Copies tables from source MySQL into PostgreSQL inside a single transaction,
  * verifying both row counts and row content digests BEFORE committing.
- * Never uses ON CONFLICT DO NOTHING so any unexpected conflict aborts and rolls back.
+ * Never silently ignores conflicts so any unexpected conflict aborts and rolls back.
  */
 export async function migrateMysqlToPostgres({
   querySource,
