@@ -7,6 +7,7 @@ import {
   CreateSchoolDto,
   ToggleSchoolModuleDto,
   UpdateMinistryUserDto,
+  UpdateSchoolStatusDto,
 } from './dto/tenants.dto';
 import { TenantsService } from './tenants.service';
 
@@ -39,6 +40,15 @@ export class TenantsController {
     @Body() dto: ToggleSchoolModuleDto,
   ) {
     return this.tenantsService.toggleSchoolModule(schoolId, dto);
+  }
+
+  @SuperAdminOnly()
+  @Patch('schools/:schoolId/status')
+  updateSchoolStatus(
+    @Param('schoolId') schoolId: string,
+    @Body() dto: UpdateSchoolStatusDto,
+  ) {
+    return this.tenantsService.updateSchoolStatus(schoolId, dto.isActive);
   }
 
   @SuperAdminOnly()

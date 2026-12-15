@@ -9,7 +9,10 @@ import { JwtService } from '@nestjs/jwt';
 import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
-import { registerSessionRevocationListener } from '../../core/auth/session-revocation';
+import {
+  registerSchoolRevocationListener,
+  registerSessionRevocationListener,
+} from '../../core/auth/session-revocation';
 import { buildCorsOptions, getJwtSecret } from '../../core/config/security-config';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -43,6 +46,7 @@ export class CommunicationGateway
   private readonly logger = new Logger(CommunicationGateway.name);
   private readonly connectionChecks = new WeakMap<Socket, Promise<void>>();
   private unsubscribeRevocation?: () => void;
+  private unsubscribeSchoolRevocation?: () => void;
 
   constructor(
     private readonly jwtService: JwtService,
@@ -53,11 +57,37 @@ export class CommunicationGateway
     this.unsubscribeRevocation = registerSessionRevocationListener(
       (userIds) => this.disconnectUsers(userIds),
     );
+    this.unsubscribeSchoolRevocation = registerSchoolRevocationListener(
+      (schoolId) => this.disconnectSchoolSessions(schoolId),
+    );
   }
 
   onModuleDestroy() {
     this.unsubscribeRevocation?.();
     this.unsubscribeRevocation = undefined;
+    this.unsubscribeSchoolRevocation?.();
+    this.unsubscribeSchoolRevocation = undefined;
+  }
+
+  async disconnectSchoolSessions(schoolId: string): Promise<void> {
+    if (!this.server || !schoolId) return;
+    try {
+      const sockets = await this.server.in(`school:${schoolId}`).fetchSockets();
+      for (const socket of sockets) {
+        try {
+          socket.emit('school_disabled', {
+            schoolId,
+            code: 'SCHOOL_DISABLED',
+            message: 'تم تعطيل المدرسة',
+          });
+        } catch {
+          // Ignore emit errors on closing sockets
+        }
+        socket.disconnect(true);
+      }
+    } catch {
+      this.logger.warn('Unable to disconnect disabled school WebSocket sessions');
+    }
   }
 
   async disconnectUsers(userIds: readonly string[]): Promise<void> {
@@ -133,6 +163,7 @@ export class CommunicationGateway
           return;
         }
         client.data.schoolId = handshakeSchoolId;
+        client.join(`school:${handshakeSchoolId}`);
       }
       client.data.userId = user.id;
       client.data.tokenVersion = payload.tv ?? 0;
@@ -263,6 +294,7 @@ export class CommunicationGateway
 
     const room = `conv:${conversationId}`;
     await client.join(room);
+    await client.join(`school:${conversation.schoolId}`);
     return { ok: true, room };
   }
 
@@ -356,6 +388,7 @@ export class CommunicationGateway
 
     const room = `group:${groupId}`;
     await client.join(room);
+    await client.join(`school:${group.schoolId}`);
     return { ok: true, room };
   }
 

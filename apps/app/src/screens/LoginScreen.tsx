@@ -17,8 +17,10 @@ type AuthMode = 'login' | 'activate';
 
 export function LoginScreen({
   onAuthenticated,
+  notice,
 }: {
   onAuthenticated: (data: UserContextResponse, token?: string) => void;
+  notice?: string;
 }) {
   const { isDark, colors, sharedStyles, toggleTheme } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -27,7 +29,7 @@ export function LoginScreen({
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(notice ?? '');
   const [busy, setBusy] = useState(false);
 
   async function handleLogin() {
@@ -170,46 +172,6 @@ export function LoginScreen({
                   : 'تفعيل الحساب والدخول'}
             </Text>
           </TouchableOpacity>
-
-          {authMode === 'login' && (
-            <View style={styles.demoBox}>
-              <Text style={styles.demoLabel}>تعبئة سريعة لحسابات التجربة:</Text>
-              <View style={styles.demoRow}>
-                <TouchableOpacity
-                  style={styles.demoBtn}
-                  onPress={() => {
-                    setUsername('noor_stu101');
-                    setPassword('123456');
-                  }}
-                >
-                  <Text style={styles.demoBtnTitle}>طالب</Text>
-                  <Text style={styles.demoBtnSub}>noor_stu101</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.demoBtn}
-                  onPress={() => {
-                    setUsername('khaled_math');
-                    setPassword('123456');
-                  }}
-                >
-                  <Text style={styles.demoBtnTitle}>معلم</Text>
-                  <Text style={styles.demoBtnSub}>khaled_math</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.demoBtn}
-                  onPress={() => {
-                    setUsername('abu_ahmed');
-                    setPassword('123456');
-                  }}
-                >
-                  <Text style={styles.demoBtnTitle}>ولي أمر</Text>
-                  <Text style={styles.demoBtnSub}>abu_ahmed</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -310,42 +272,6 @@ function createStyles(COLORS: ThemeColors) {
   },
   switchTextActive: {
     color: COLORS.primary,
-  },
-  demoBox: {
-    marginTop: 16,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  demoLabel: {
-    fontSize: 11,
-    color: COLORS.muted,
-    textAlign: 'right',
-    marginBottom: 8,
-  },
-  demoRow: {
-    flexDirection: 'row-reverse',
-    gap: 8,
-  },
-  demoBtn: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 10,
-    backgroundColor: COLORS.surfaceAlt,
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-  },
-  demoBtnTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
-  demoBtnSub: {
-    fontSize: 10,
-    color: COLORS.muted,
-    marginTop: 2,
   },
 });
 }

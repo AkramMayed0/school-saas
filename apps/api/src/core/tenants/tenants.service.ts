@@ -4,6 +4,7 @@ import { normalizeMinistryPermissions } from '@school-saas/shared';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  notifySchoolDisabled,
   notifyUsersRevoked,
   revokeUserSessionsTx,
 } from '../auth/session-revocation';
@@ -112,6 +113,24 @@ export class TenantsService {
         },
       };
     });
+  }
+
+  async updateSchoolStatus(schoolId: string, isActive: boolean) {
+    const existing = await this.prisma.school.findUnique({ where: { id: schoolId } });
+    if (!existing) {
+      throw new NotFoundException('School not found');
+    }
+
+    const updated = await this.prisma.school.update({
+      where: { id: schoolId },
+      data: { isActive },
+    });
+
+    if (!isActive) {
+      notifySchoolDisabled(schoolId);
+    }
+
+    return updated;
   }
 
   async toggleSchoolModule(schoolId: string, dto: ToggleSchoolModuleDto) {

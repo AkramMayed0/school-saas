@@ -869,3 +869,113 @@ test('Regression: activate-parent and link-child across multiple schools remain 
   assert.equal(linkRes.body.children.length, 2);
 });
 
+function makeFakeSocket(userId: string) {
+  const emitted: Array<{ event: string; payload: unknown }> = [];
+  return {
+    data: { userId } as Record<string, unknown>,
+    emitted,
+    disconnected: false,
+    emit(event: string, payload: unknown) {
+      emitted.push({ event, payload });
+    },
+    disconnect() {
+      this.disconnected = true;
+    },
+  };
+}
+
+test('Student password reset disconnects active WebSocket and revokes REST session', async () => {
+  const stuProfile = await prisma.studentProfile.findFirstOrThrow({
+    where: { schoolId: schoolAId },
+    include: { user: { select: { id: true, username: true } } },
+  });
+  const stuLogin = await http('POST', '/api/auth/login', undefined, undefined, {
+    username: stuProfile.user.username,
+    password: 'Password123!',
+  });
+  assert.equal(stuLogin.status, 201);
+  const stuToken = stuLogin.body.accessToken as string;
+
+  const stuWs = makeFakeSocket(stuProfile.user.id);
+  const prevServer = gateway.server;
+  gateway.server = {
+    in: () => ({
+      fetchSockets: async () => (stuWs.disconnected ? [] : [stuWs]),
+    }),
+  } as any;
+
+  try {
+    const resetRes = await http(
+      'POST',
+      `/api/school-admin/students/${stuProfile.id}/reset-password`,
+      adminAToken,
+      schoolAId,
+      { newPassword: 'NewStuPass123!' },
+    );
+    assert.equal(resetRes.status, 201);
+    assert.equal(stuWs.disconnected, true);
+    assert.ok(stuWs.emitted.some((e) => e.event === 'session_revoked'));
+    assert.equal((await http('GET', '/api/auth/me', stuToken)).status, 401);
+  } finally {
+    gateway.server = prevServer;
+  }
+});
+
+test('Disabling a school revokes access and WS for that school without affecting other active schools', async () => {
+  const multiUser = await prisma.user.findUniqueOrThrow({
+    where: { id: multiSchoolUserId },
+    select: { username: true },
+  });
+  const dualLogin = await http('POST', '/api/auth/login', undefined, undefined, {
+    username: multiUser.username,
+    password: 'Password123!',
+  });
+  assert.equal(dualLogin.status, 201);
+  const dualToken = dualLogin.body.accessToken as string;
+
+  const wsSchoolA = makeFakeSocket(multiSchoolUserId);
+  wsSchoolA.data.schoolId = schoolAId;
+  const wsSchoolB = makeFakeSocket(multiSchoolUserId);
+  wsSchoolB.data.schoolId = schoolBId;
+  const prevServer = gateway.server;
+  gateway.server = {
+    in: (rooms: string | string[]) => ({
+      fetchSockets: async () => {
+        const roomList = Array.isArray(rooms) ? rooms : [rooms];
+        if (roomList.includes(`school:${schoolAId}`)) return wsSchoolA.disconnected ? [] : [wsSchoolA];
+        if (roomList.includes(`school:${schoolBId}`)) return wsSchoolB.disconnected ? [] : [wsSchoolB];
+        return [];
+      },
+    }),
+  } as any;
+
+  try {
+    const disableRes = await http(
+      'PATCH',
+      `/api/tenants/schools/${schoolAId}/status`,
+      superAdminToken,
+      undefined,
+      { isActive: false },
+    );
+    assert.equal(disableRes.status, 200);
+
+    // School A WS is disconnected; School B WS remains connected
+    assert.equal(wsSchoolA.disconnected, true);
+    assert.ok(wsSchoolA.emitted.some((e) => e.event === 'school_disabled'));
+    assert.equal(wsSchoolB.disconnected, false);
+
+    // REST on School A is forbidden, while REST on School B & /auth/me still succeed
+    const resA = await http('GET', '/api/custom-fields?entityType=STUDENT', dualToken, schoolAId);
+    assert.equal(resA.status, 403);
+    const resB = await http('GET', '/api/custom-fields?entityType=STUDENT', dualToken, schoolBId);
+    assert.equal(resB.status, 200);
+    const meRes = await http('GET', '/api/auth/me', dualToken);
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.body.memberships.length, 1);
+    assert.equal(meRes.body.memberships[0].schoolId, schoolBId);
+  } finally {
+    await prisma.school.update({ where: { id: schoolAId }, data: { isActive: true } });
+    gateway.server = prevServer;
+  }
+});
+
