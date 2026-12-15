@@ -1063,6 +1063,10 @@ test('Real Socket.IO: student password reset disconnects live socket, blocks rec
     where: { schoolId: schoolAId },
     include: { user: { select: { id: true, username: true } } },
   });
+  await prisma.user.update({
+    where: { id: stuProfile.user.id },
+    data: { mustChangePassword: false },
+  });
   const stuToken = await mintUserToken(stuProfile.user.id);
 
   const conn = await connectRealSocket(stuToken, schoolAId);
