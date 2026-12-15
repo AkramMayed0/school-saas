@@ -834,6 +834,7 @@ export class CustomFieldsService {
     }
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${schoolId} FOR UPDATE`;
       const existing = await tx.customFieldDefinition.findMany({
         where: { schoolId, entityType: dto.entityType },
         select: { key: true, sortOrder: true },
