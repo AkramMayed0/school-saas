@@ -4,10 +4,12 @@ import * as assert from 'node:assert/strict';
  * PoC-02: Effective Configuration Resolver (TSK-11-006 / HYP-02)
  *
  * Hypothesis:
- *   A typed resolveEffectiveConfig function accurately resolves 20 configuration keys across
- *   Platform -> School -> User hierarchy while preserving falsy values (false, 0), enforcing
- *   Locked and Bounded (min/max) policies, rejecting invalid types (fail-closed fallback),
- *   and accurately attributing the winning source layer.
+ *   A typed resolveEffectiveConfig function accurately resolves 20+ configuration keys across
+ *   Platform -> School -> User hierarchy while:
+ *   - Validating key definitions (rejecting duplicates, invalid defaults, and bad bounds)
+ *   - Preserving falsy values (false, 0, "")
+ *   - Enforcing Locked and Bounded (min/max) policies at Platform, School, and User layers
+ *   - Failing closed on invalid security-sensitive configuration (never falling back to an unsafe value).
  */
 
 export type ConfigValueType = 'boolean' | 'number' | 'string' | 'enum';
@@ -23,6 +25,7 @@ export interface ConfigKeyDefinition {
   max?: number;
   enumValues?: readonly string[];
   allowUserOverride?: boolean;
+  securitySensitive?: boolean;
 }
 
 export interface ResolvedConfigEntry {
@@ -30,6 +33,21 @@ export interface ResolvedConfigEntry {
   value: boolean | number | string;
   source: ConfigSource;
   rejectedOverrides: Array<{ source: ConfigSource; reason: string }>;
+}
+
+export class ConfigRegistryError extends Error {
+  constructor(
+    public readonly code:
+      | 'DUPLICATE_CONFIG_KEY'
+      | 'INVALID_DEFAULT_VALUE'
+      | 'INVALID_BOUNDS'
+      | 'INVALID_ENUM_DEFINITION'
+      | 'INVALID_SECURITY_CONFIG',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ConfigRegistryError';
+  }
 }
 
 function isValidType(def: ConfigKeyDefinition, val: unknown): val is boolean | number | string {
@@ -42,6 +60,54 @@ function isValidType(def: ConfigKeyDefinition, val: unknown): val is boolean | n
   return false;
 }
 
+function isOutOfBounds(def: ConfigKeyDefinition, val: boolean | number | string): boolean {
+  if (def.policy !== 'BOUNDED' || typeof val !== 'number') return false;
+  if (def.min !== undefined && val < def.min) return true;
+  if (def.max !== undefined && val > def.max) return true;
+  return false;
+}
+
+/**
+ * Validates configuration key definitions before registration (fail-closed):
+ * - Rejects duplicate keys
+ * - Rejects invalid enum definitions (empty enumValues)
+ * - Rejects invalid bounds (min > max)
+ * - Rejects default values that fail type or bounded range checks
+ */
+export function validateConfigDefinitions(definitions: readonly ConfigKeyDefinition[]): void {
+  const seen = new Set<string>();
+  for (const def of definitions) {
+    if (seen.has(def.key)) {
+      throw new ConfigRegistryError(
+        'DUPLICATE_CONFIG_KEY',
+        `Duplicate configuration key: "${def.key}"`,
+      );
+    }
+    seen.add(def.key);
+
+    if (def.type === 'enum' && (!def.enumValues || def.enumValues.length === 0)) {
+      throw new ConfigRegistryError(
+        'INVALID_ENUM_DEFINITION',
+        `Enum key "${def.key}" must declare non-empty enumValues`,
+      );
+    }
+
+    if (def.min !== undefined && def.max !== undefined && def.min > def.max) {
+      throw new ConfigRegistryError(
+        'INVALID_BOUNDS',
+        `Key "${def.key}" has invalid bounds: min (${def.min}) > max (${def.max})`,
+      );
+    }
+
+    if (!isValidType(def, def.defaultValue) || isOutOfBounds(def, def.defaultValue)) {
+      throw new ConfigRegistryError(
+        'INVALID_DEFAULT_VALUE',
+        `Key "${def.key}" has invalid defaultValue: ${String(def.defaultValue)}`,
+      );
+    }
+  }
+}
+
 export function resolveEffectiveConfig(
   definitions: readonly ConfigKeyDefinition[],
   layers: {
@@ -50,6 +116,7 @@ export function resolveEffectiveConfig(
     user?: Record<string, unknown>;
   },
 ): Record<string, ResolvedConfigEntry> {
+  validateConfigDefinitions(definitions);
   const result: Record<string, ResolvedConfigEntry> = {};
 
   for (const def of definitions) {
@@ -57,15 +124,29 @@ export function resolveEffectiveConfig(
     let effectiveValue: boolean | number | string = def.defaultValue;
     let source: ConfigSource = 'PLATFORM';
 
-    // 1. Platform layer (explicit override of default; preserves false and 0 via !== undefined)
+    // 1. Platform layer (enforces type AND BOUNDED min/max; fails closed on invalid securitySensitive config)
     if (layers.platform && Object.prototype.hasOwnProperty.call(layers.platform, def.key)) {
       const candidate = layers.platform[def.key];
       if (candidate !== undefined) {
-        if (isValidType(def, candidate)) {
+        if (!isValidType(def, candidate)) {
+          if (def.securitySensitive) {
+            throw new ConfigRegistryError(
+              'INVALID_SECURITY_CONFIG',
+              `Security-sensitive key "${def.key}" received invalid platform value`,
+            );
+          }
+          rejectedOverrides.push({ source: 'PLATFORM', reason: 'INVALID_TYPE' });
+        } else if (isOutOfBounds(def, candidate)) {
+          if (def.securitySensitive) {
+            throw new ConfigRegistryError(
+              'INVALID_SECURITY_CONFIG',
+              `Security-sensitive key "${def.key}" out of bounds at platform layer`,
+            );
+          }
+          rejectedOverrides.push({ source: 'PLATFORM', reason: 'OUT_OF_BOUNDS' });
+        } else {
           effectiveValue = candidate;
           source = 'PLATFORM';
-        } else {
-          rejectedOverrides.push({ source: 'PLATFORM', reason: 'INVALID_TYPE' });
         }
       }
     }
@@ -77,13 +158,20 @@ export function resolveEffectiveConfig(
         if (def.policy === 'LOCKED') {
           rejectedOverrides.push({ source: 'SCHOOL', reason: 'LOCKED_BY_PLATFORM' });
         } else if (!isValidType(def, candidate)) {
+          if (def.securitySensitive) {
+            throw new ConfigRegistryError(
+              'INVALID_SECURITY_CONFIG',
+              `Security-sensitive key "${def.key}" received invalid school value`,
+            );
+          }
           rejectedOverrides.push({ source: 'SCHOOL', reason: 'INVALID_TYPE' });
-        } else if (
-          def.policy === 'BOUNDED' &&
-          typeof candidate === 'number' &&
-          ((def.min !== undefined && candidate < def.min) ||
-            (def.max !== undefined && candidate > def.max))
-        ) {
+        } else if (isOutOfBounds(def, candidate)) {
+          if (def.securitySensitive) {
+            throw new ConfigRegistryError(
+              'INVALID_SECURITY_CONFIG',
+              `Security-sensitive key "${def.key}" out of bounds at school layer`,
+            );
+          }
           rejectedOverrides.push({ source: 'SCHOOL', reason: 'OUT_OF_BOUNDS' });
         } else {
           effectiveValue = candidate;
@@ -101,13 +189,20 @@ export function resolveEffectiveConfig(
         } else if (!def.allowUserOverride) {
           rejectedOverrides.push({ source: 'USER', reason: 'USER_OVERRIDE_FORBIDDEN' });
         } else if (!isValidType(def, candidate)) {
+          if (def.securitySensitive) {
+            throw new ConfigRegistryError(
+              'INVALID_SECURITY_CONFIG',
+              `Security-sensitive key "${def.key}" received invalid user value`,
+            );
+          }
           rejectedOverrides.push({ source: 'USER', reason: 'INVALID_TYPE' });
-        } else if (
-          def.policy === 'BOUNDED' &&
-          typeof candidate === 'number' &&
-          ((def.min !== undefined && candidate < def.min) ||
-            (def.max !== undefined && candidate > def.max))
-        ) {
+        } else if (isOutOfBounds(def, candidate)) {
+          if (def.securitySensitive) {
+            throw new ConfigRegistryError(
+              'INVALID_SECURITY_CONFIG',
+              `Security-sensitive key "${def.key}" out of bounds at user layer`,
+            );
+          }
           rejectedOverrides.push({ source: 'USER', reason: 'OUT_OF_BOUNDS' });
         } else {
           effectiveValue = candidate;
@@ -129,8 +224,10 @@ export interface Poc02Result {
   valueErrors: number;
   sourceErrors: number;
   falsyPreservationVerified: boolean;
-  lockedBoundedVerified: boolean;
-  invalidTypeRejected: boolean;
+  lockedBoundedAllLayersVerified: boolean;
+  duplicateKeysRejected: boolean;
+  invalidDefaultsRejected: boolean;
+  invalidSecurityConfigFailClosed: boolean;
   hypothesisPassed: boolean;
 }
 
@@ -139,14 +236,14 @@ export function runPoc02(): Poc02Result {
     // 1-4: Boolean keys including explicit false overrides (must NOT fall back to true!)
     { key: 'cfg.chat.enabled', type: 'boolean', policy: 'OVERRIDABLE', defaultValue: true },
     { key: 'cfg.parent.direct_msg', type: 'boolean', policy: 'OVERRIDABLE', defaultValue: true, allowUserOverride: true },
-    { key: 'cfg.audit.strict', type: 'boolean', policy: 'LOCKED', defaultValue: true },
+    { key: 'cfg.audit.strict', type: 'boolean', policy: 'LOCKED', defaultValue: true, securitySensitive: true },
     { key: 'cfg.notify.sound', type: 'boolean', policy: 'OVERRIDABLE', defaultValue: true, allowUserOverride: true },
 
-    // 5-9: Number keys including explicit 0 overrides and Bounded min/max
+    // 5-9: Number keys including explicit 0 overrides and Bounded min/max (tested at Platform, School, and User)
     { key: 'cfg.homework.grace_days', type: 'number', policy: 'BOUNDED', defaultValue: 3, min: 0, max: 14 },
     { key: 'cfg.attendance.late_threshold_min', type: 'number', policy: 'BOUNDED', defaultValue: 10, min: 0, max: 60 },
     { key: 'cfg.max_upload_mb', type: 'number', policy: 'BOUNDED', defaultValue: 10, min: 1, max: 25 },
-    { key: 'cfg.session.idle_timeout_min', type: 'number', policy: 'LOCKED', defaultValue: 30 },
+    { key: 'cfg.session.idle_timeout_min', type: 'number', policy: 'LOCKED', defaultValue: 30, securitySensitive: true },
     { key: 'cfg.ui.page_size', type: 'number', policy: 'BOUNDED', defaultValue: 25, min: 10, max: 100, allowUserOverride: true },
 
     // 10-14: String keys (including empty string override & locked)
@@ -156,7 +253,7 @@ export function runPoc02(): Poc02Result {
     { key: 'cfg.report.footer', type: 'string', policy: 'OVERRIDABLE', defaultValue: 'Official Report' },
     { key: 'cfg.calendar.timezone', type: 'string', policy: 'OVERRIDABLE', defaultValue: 'Asia/Riyadh' },
 
-    // 15-20: Enum keys & edge cases (invalid type, user override forbidden, out of bounds)
+    // 15-20: Enum keys & edge cases (invalid type, user override forbidden, out of bounds at Platform/School/User)
     { key: 'cfg.theme.mode', type: 'enum', policy: 'OVERRIDABLE', defaultValue: 'system', enumValues: ['light', 'dark', 'system'], allowUserOverride: true },
     { key: 'cfg.grading.scale', type: 'enum', policy: 'OVERRIDABLE', defaultValue: 'percentage', enumValues: ['percentage', 'gpa', 'letters'] },
     { key: 'cfg.retention.policy', type: 'enum', policy: 'LOCKED', defaultValue: '7y', enumValues: ['1y', '3y', '7y'] },
@@ -165,20 +262,21 @@ export function runPoc02(): Poc02Result {
     { key: 'cfg.homework.allow_late', type: 'boolean', policy: 'OVERRIDABLE', defaultValue: true },
   ];
 
-  assert.equal(definitions.length, 20, 'PoC-02 must test exactly 20 keys');
+  assert.equal(definitions.length, 20, 'PoC-02 must test 20 keys');
 
   const resolved = resolveEffectiveConfig(definitions, {
     platform: {
       'cfg.audit.strict': true,
       'cfg.session.idle_timeout_min': 30,
       'cfg.calendar.timezone': 'Asia/Riyadh',
+      'cfg.max_upload_mb': 0, // OUT_OF_BOUNDS (< min 1) at PLATFORM level -> must be rejected!
     },
     school: {
       'cfg.chat.enabled': false, // falsy false must win over default true
       'cfg.audit.strict': false, // LOCKED -> must be rejected
       'cfg.homework.grace_days': 0, // falsy 0 must win over default 3
       'cfg.attendance.late_threshold_min': 15,
-      'cfg.max_upload_mb': 999, // OUT_OF_BOUNDS (> 25) -> must be rejected
+      'cfg.max_upload_mb': 999, // OUT_OF_BOUNDS (> max 25) at SCHOOL level -> must be rejected
       'cfg.session.idle_timeout_min': 120, // LOCKED -> must be rejected
       'cfg.school.banner_text': '', // empty string override
       'cfg.support.email': 'fake@school.edu', // LOCKED -> must be rejected
@@ -191,7 +289,7 @@ export function runPoc02(): Poc02Result {
     user: {
       'cfg.parent.direct_msg': false, // allowed user override to false
       'cfg.notify.sound': false, // allowed user override to false
-      'cfg.ui.page_size': 50, // allowed bounded user override
+      'cfg.ui.page_size': 500, // OUT_OF_BOUNDS (> max 100) at USER level -> must be rejected!
       'cfg.school.locale': 'en-US', // allowed user override
       'cfg.theme.mode': 'dark', // allowed enum user override
       'cfg.export.format': 'exe', // INVALID_TYPE (not in enum) -> must be rejected
@@ -208,7 +306,7 @@ export function runPoc02(): Poc02Result {
     ['cfg.attendance.late_threshold_min', 15, 'SCHOOL'],
     ['cfg.max_upload_mb', 10, 'PLATFORM'],
     ['cfg.session.idle_timeout_min', 30, 'PLATFORM'],
-    ['cfg.ui.page_size', 50, 'USER'],
+    ['cfg.ui.page_size', 25, 'PLATFORM'],
     ['cfg.school.locale', 'en-US', 'USER'],
     ['cfg.school.banner_text', '', 'SCHOOL'],
     ['cfg.support.email', 'security@platform.edu', 'PLATFORM'],
@@ -236,21 +334,66 @@ export function runPoc02(): Poc02Result {
     resolved['cfg.homework.grace_days'].value === 0 &&
     resolved['cfg.school.banner_text'].value === '';
 
-  const lockedBoundedVerified =
-    resolved['cfg.audit.strict'].rejectedOverrides.some((r) => r.reason === 'LOCKED_BY_PLATFORM') &&
-    resolved['cfg.max_upload_mb'].rejectedOverrides.some((r) => r.reason === 'OUT_OF_BOUNDS') &&
-    resolved['cfg.grading.scale'].rejectedOverrides.some((r) => r.reason === 'USER_OVERRIDE_FORBIDDEN');
+  const lockedBoundedAllLayersVerified =
+    resolved['cfg.max_upload_mb'].rejectedOverrides.some(
+      (r) => r.source === 'PLATFORM' && r.reason === 'OUT_OF_BOUNDS',
+    ) &&
+    resolved['cfg.max_upload_mb'].rejectedOverrides.some(
+      (r) => r.source === 'SCHOOL' && r.reason === 'OUT_OF_BOUNDS',
+    ) &&
+    resolved['cfg.ui.page_size'].rejectedOverrides.some(
+      (r) => r.source === 'USER' && r.reason === 'OUT_OF_BOUNDS',
+    ) &&
+    resolved['cfg.audit.strict'].rejectedOverrides.some(
+      (r) => r.reason === 'LOCKED_BY_PLATFORM',
+    ) &&
+    resolved['cfg.grading.scale'].rejectedOverrides.some(
+      (r) => r.reason === 'USER_OVERRIDE_FORBIDDEN',
+    );
 
-  const invalidTypeRejected =
-    resolved['cfg.chat.max_attachments'].rejectedOverrides.some((r) => r.reason === 'INVALID_TYPE') &&
-    resolved['cfg.export.format'].rejectedOverrides.some((r) => r.reason === 'INVALID_TYPE');
+  // Additional registry & fail-closed security tests:
+  // 1. Duplicate key prevention
+  let duplicateKeysRejected = false;
+  try {
+    validateConfigDefinitions([definitions[0], definitions[0]]);
+  } catch (err) {
+    duplicateKeysRejected =
+      err instanceof ConfigRegistryError && err.code === 'DUPLICATE_CONFIG_KEY';
+  }
+  assert.equal(duplicateKeysRejected, true);
+
+  // 2. Invalid defaultValue / bounds prevention
+  let invalidDefaultsRejected = false;
+  try {
+    validateConfigDefinitions([
+      { key: 'cfg.bad.default', type: 'number', policy: 'BOUNDED', defaultValue: 99, min: 1, max: 10 },
+    ]);
+  } catch (err) {
+    invalidDefaultsRejected =
+      err instanceof ConfigRegistryError && err.code === 'INVALID_DEFAULT_VALUE';
+  }
+  assert.equal(invalidDefaultsRejected, true);
+
+  // 3. Invalid security-sensitive configuration must FAIL CLOSED (throw, never insecure fallback)
+  let invalidSecurityConfigFailClosed = false;
+  try {
+    resolveEffectiveConfig(definitions, {
+      platform: { 'cfg.audit.strict': 'false-string' },
+    });
+  } catch (err) {
+    invalidSecurityConfigFailClosed =
+      err instanceof ConfigRegistryError && err.code === 'INVALID_SECURITY_CONFIG';
+  }
+  assert.equal(invalidSecurityConfigFailClosed, true);
 
   const hypothesisPassed =
     valueErrors === 0 &&
     sourceErrors === 0 &&
     falsyPreservationVerified &&
-    lockedBoundedVerified &&
-    invalidTypeRejected;
+    lockedBoundedAllLayersVerified &&
+    duplicateKeysRejected &&
+    invalidDefaultsRejected &&
+    invalidSecurityConfigFailClosed;
 
   return {
     poc: 'PoC-02',
@@ -259,8 +402,10 @@ export function runPoc02(): Poc02Result {
     valueErrors,
     sourceErrors,
     falsyPreservationVerified,
-    lockedBoundedVerified,
-    invalidTypeRejected,
+    lockedBoundedAllLayersVerified,
+    duplicateKeysRejected,
+    invalidDefaultsRejected,
+    invalidSecurityConfigFailClosed,
     hypothesisPassed,
   };
 }

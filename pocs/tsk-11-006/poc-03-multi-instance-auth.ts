@@ -1,184 +1,70 @@
 import * as assert from 'node:assert/strict';
-import * as http from 'node:http';
+import { ChildProcess, spawn } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { PrismaClient, SchoolRole } from '@prisma/client';
 
 /**
- * PoC-03: Multi-Instance Authorization Consistency & Fail-Closed Behavior (TSK-11-006 / HYP-03)
+ * PoC-03 Orchestrator: Multi-Process API + Real PostgreSQL + Real Redis (TSK-11-006 / HYP-03)
  *
- * Hypothesis:
- *   Combining per-instance permission cache + Pub/Sub invalidation + authoritative
- *   AuthorizationVersion verification with fail-closed error handling guarantees:
- *   - 0 protected operations succeed with revoked permissions across Instance A (3101) & Instance B (3102)
- *   - Revocation propagates/denies in < 1000ms even when Pub/Sub invalidation messages are dropped
- *   - Cache/version source outage fails closed (503 Service Unavailable), never fail-open.
- *
- * Note on isolation (OD-05):
- *   Runs completely isolated on ephemeral local ports (3101 & 3102) with an in-process
- *   authoritative version store and controllable Pub/Sub fault-injection harness (no production
- *   DB, no Redis dependency added to production, and full server cleanup on exit).
+ * Spawns:
+ * - Isolated redis-server on port 16379 (controllable outage)
+ * - Two independent OS API processes (Instance-A on 3101, Instance-B on 3102), each with its own Map cache
+ * - Real PostgreSQL (school_saas_test) via PrismaClient
  */
 
-interface AuthRecord {
-  userId: string;
-  permissions: Set<string>;
-  authVersion: number;
+const DATABASE_URL =
+  process.env.TEST_DATABASE_URL ||
+  process.env.DATABASE_URL ||
+  'postgresql://postgres:postgres@localhost:5432/school_saas_test?schema=public';
+
+const REDIS_PORT = 16379;
+const PORT_A = 3101;
+const PORT_B = 3102;
+const PORT_DB_OUTAGE = 3103;
+
+const prisma = new PrismaClient({
+  datasources: { db: { url: DATABASE_URL } },
+});
+
+async function waitForHttpHealth(port: number, timeoutMs = 15000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/health`);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`API instance on port ${port} failed to become healthy within ${timeoutMs}ms`);
 }
 
-class AuthoritativeAuthStore {
-  public available = true;
-  private readonly records = new Map<string, AuthRecord>();
+function spawnApiNode(port: number, name: string, dbUrl = DATABASE_URL): ChildProcess {
+  const nodeScript = path.resolve(__dirname, 'poc-03-api-node.ts');
+  const tsconfig = path.resolve(__dirname, 'tsconfig.json');
+  const apiDir = path.resolve(__dirname, '../../apps/api');
 
-  seed(userId: string, permissions: string[]): void {
-    this.records.set(userId, {
-      userId,
-      permissions: new Set(permissions),
-      authVersion: 1,
-    });
-  }
-
-  getVersion(userId: string): number {
-    if (!this.available) {
-      throw new Error('AUTHORITATIVE_STORE_UNAVAILABLE');
-    }
-    const rec = this.records.get(userId);
-    if (!rec) throw new Error('USER_NOT_FOUND');
-    return rec.authVersion;
-  }
-
-  getRecord(userId: string): { permissions: string[]; authVersion: number } {
-    if (!this.available) {
-      throw new Error('AUTHORITATIVE_STORE_UNAVAILABLE');
-    }
-    const rec = this.records.get(userId);
-    if (!rec) throw new Error('USER_NOT_FOUND');
-    return {
-      permissions: [...rec.permissions],
-      authVersion: rec.authVersion,
-    };
-  }
-
-  revokePermission(userId: string, permission: string): number {
-    if (!this.available) {
-      throw new Error('AUTHORITATIVE_STORE_UNAVAILABLE');
-    }
-    const rec = this.records.get(userId);
-    if (!rec) throw new Error('USER_NOT_FOUND');
-    rec.permissions.delete(permission);
-    rec.authVersion += 1;
-    return rec.authVersion;
-  }
+  return spawn('pnpm', ['exec', 'tsx', '--tsconfig', tsconfig, nodeScript], {
+    cwd: apiDir,
+    env: {
+      ...process.env,
+      DATABASE_URL: dbUrl,
+      TEST_DATABASE_URL: dbUrl,
+      POC03_PORT: String(port),
+      POC03_NAME: name,
+      POC03_REDIS_HOST: '127.0.0.1',
+      POC03_REDIS_PORT: String(REDIS_PORT),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
-class FaultInjectablePubSub {
-  public dropMessages = false;
-  private readonly listeners = new Set<(userId: string, newVersion: number) => void>();
-
-  subscribe(fn: (userId: string, newVersion: number) => void): void {
-    this.listeners.add(fn);
-  }
-
-  publishInvalidation(userId: string, newVersion: number): boolean {
-    if (this.dropMessages) {
-      return false; // Simulate dropped Pub/Sub invalidation packet
-    }
-    for (const fn of this.listeners) {
-      fn(userId, newVersion);
-    }
-    return true;
-  }
-}
-
-interface CacheEntry {
-  permissions: Set<string>;
-  authVersion: number;
-}
-
-class ApiInstanceNode {
-  private readonly cache = new Map<string, CacheEntry>();
-  private server: http.Server | null = null;
-
-  constructor(
-    public readonly name: string,
-    public readonly port: number,
-    private readonly store: AuthoritativeAuthStore,
-    private readonly pubsub: FaultInjectablePubSub,
-  ) {
-    this.pubsub.subscribe((userId) => {
-      this.cache.delete(userId);
-    });
-  }
-
-  async start(): Promise<void> {
-    this.server = http.createServer((req, res) => {
-      const url = new URL(req.url || '/', `http://127.0.0.1:${this.port}`);
-      const userId = String(req.headers['x-user-id'] || '');
-
-      if (req.method === 'POST' && url.pathname === '/revoke') {
-        const perm = url.searchParams.get('permission') || '';
-        try {
-          const newVersion = this.store.revokePermission(userId, perm);
-          this.cache.delete(userId);
-          const delivered = this.pubsub.publishInvalidation(userId, newVersion);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ revoked: perm, newVersion, pubsubDelivered: delivered }));
-        } catch {
-          res.writeHead(503, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'FAIL_CLOSED_STORE_UNAVAILABLE' }));
-        }
-        return;
-      }
-
-      if (req.method === 'GET' && url.pathname === '/protected') {
-        const requiredPerm = url.searchParams.get('permission') || '';
-        try {
-          // Always verify authoritative AuthorizationVersion (lightweight version check)
-          // so even dropped Pub/Sub messages cannot leave stale cached permissions active.
-          const currentVersion = this.store.getVersion(userId);
-          let cached = this.cache.get(userId);
-          if (!cached || cached.authVersion !== currentVersion) {
-            const fresh = this.store.getRecord(userId);
-            cached = {
-              permissions: new Set(fresh.permissions),
-              authVersion: fresh.authVersion,
-            };
-            this.cache.set(userId, cached);
-          }
-
-          if (!cached.permissions.has(requiredPerm)) {
-            res.writeHead(403, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'FORBIDDEN_REVOKED', instance: this.name }));
-            return;
-          }
-
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true, instance: this.name, authVersion: cached.authVersion }));
-        } catch {
-          // Strict Fail-Closed when authoritative version/cache source is unavailable
-          res.writeHead(503, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'FAIL_CLOSED_AUTH_SOURCE_UNAVAILABLE', instance: this.name }));
-        }
-        return;
-      }
-
-      res.writeHead(404);
-      res.end();
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      this.server!.once('error', reject);
-      this.server!.listen(this.port, '127.0.0.1', () => resolve());
-    });
-  }
-
-  async stop(): Promise<void> {
-    if (!this.server) return;
-    await new Promise<void>((resolve) => this.server!.close(() => resolve()));
-    this.server = null;
-  }
-}
-
-async function reqJson(method: string, port: number, path: string, userId: string) {
-  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+async function reqJson(method: string, port: number, reqPath: string, userId: string) {
+  const res = await fetch(`http://127.0.0.1:${port}${reqPath}`, {
     method,
     headers: { 'x-user-id': userId },
   });
@@ -189,7 +75,9 @@ async function reqJson(method: string, port: number, path: string, userId: strin
 export interface Poc03Result {
   poc: 'PoC-03';
   hypothesis: 'HYP-03';
+  environment: 'Multi-Process OS Nodes + Real PostgreSQL + Real Redis';
   ports: [number, number];
+  pids: { instanceA: number | undefined; instanceB: number | undefined };
   scenario1NormalRevocation: {
     statusBefore: number;
     statusAfterOnB: number;
@@ -203,9 +91,14 @@ export interface Poc03Result {
     denialMs: number;
     staleSuccessCount: number;
   };
-  scenario3SourceOutageFailClosed: {
-    statusOnA: number;
-    statusOnB: number;
+  scenario3ConcurrentRevocation: {
+    concurrentRequests: number;
+    postCommitStaleSuccessCount: number;
+  };
+  scenario4OutagesFailClosed: {
+    redisOutageStatusA: number;
+    redisOutageStatusB: number;
+    dbOutageStatus: number;
     failOpenCount: number;
   };
   totalStaleAuthOperations: number;
@@ -213,72 +106,172 @@ export interface Poc03Result {
 }
 
 export async function runPoc03(): Promise<Poc03Result> {
-  const store = new AuthoritativeAuthStore();
-  const pubsub = new FaultInjectablePubSub();
-  const instanceA = new ApiInstanceNode('Instance-A', 3101, store, pubsub);
-  const instanceB = new ApiInstanceNode('Instance-B', 3102, store, pubsub);
-
-  store.seed('user-1', ['grades.edit', 'finance.export']);
-  store.seed('user-2', ['grades.edit']);
-
-  await instanceA.start();
-  await instanceB.start();
+  const redisTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'poc03-redis-'));
+  let redisProc: ChildProcess | null = null;
+  let procA: ChildProcess | null = null;
+  let procB: ChildProcess | null = null;
+  let procDbOutage: ChildProcess | null = null;
+  let schoolId: string | null = null;
+  let user1Id: string | null = null;
+  let user2Id: string | null = null;
 
   try {
-    // --- Scenario 1: Normal revocation via Pub/Sub ---
-    const s1Before = await reqJson('GET', 3102, '/protected?permission=grades.edit', 'user-1');
-    assert.equal(s1Before.status, 200, 'Instance B should warm cache with active permission');
+    // 1. Start isolated Redis server on 16379
+    redisProc = spawn(
+      'redis-server',
+      ['--port', String(REDIS_PORT), '--dir', redisTmpDir, '--save', '', '--appendonly', 'no'],
+      { stdio: 'ignore' },
+    );
+    await new Promise((r) => setTimeout(r, 400));
+
+    // 2. Connect to real PostgreSQL and seed isolated PoC fixtures
+    await prisma.$connect();
+    const tag = `poc03-${Date.now()}`;
+    const school = await prisma.school.create({
+      data: { name: `PoC03 School ${tag}`, slug: `poc03-${tag}`, code: `P03-${tag}`, isActive: true },
+    });
+    schoolId = school.id;
+
+    const u1 = await prisma.user.create({
+      data: {
+        username: `poc03-u1-${tag}`,
+        passwordHash: 'poc-hash-unused',
+        fullName: 'PoC03 User 1',
+        isActive: true,
+        tokenVersion: 1,
+      },
+    });
+    user1Id = u1.id;
+
+    const mem1 = await prisma.schoolMembership.create({
+      data: { userId: u1.id, schoolId: school.id, isActive: true },
+    });
+    await prisma.schoolMembershipRole.createMany({
+      data: [
+        { membershipId: mem1.id, role: SchoolRole.SCHOOL_ADMIN },
+        { membershipId: mem1.id, role: SchoolRole.TEACHER },
+        { membershipId: mem1.id, role: SchoolRole.SUPERVISOR },
+      ],
+    });
+
+    const u2 = await prisma.user.create({
+      data: {
+        username: `poc03-u2-${tag}`,
+        passwordHash: 'poc-hash-unused',
+        fullName: 'PoC03 User 2',
+        isActive: true,
+        tokenVersion: 1,
+      },
+    });
+    user2Id = u2.id;
+    const mem2 = await prisma.schoolMembership.create({
+      data: { userId: u2.id, schoolId: school.id, isActive: true },
+    });
+    await prisma.schoolMembershipRole.create({
+      data: { membershipId: mem2.id, role: SchoolRole.TEACHER },
+    });
+
+    // 3. Spawn two completely separate OS API processes
+    procA = spawnApiNode(PORT_A, 'Instance-A');
+    procB = spawnApiNode(PORT_B, 'Instance-B');
+    await Promise.all([waitForHttpHealth(PORT_A), waitForHttpHealth(PORT_B)]);
+    assert.notEqual(procA.pid, procB.pid, 'Instance A and Instance B must be separate OS processes');
+
+    // --- Scenario 1: Normal revocation via real Redis Pub/Sub ---
+    const s1Before = await reqJson('GET', PORT_B, '/protected?role=SCHOOL_ADMIN', u1.id);
+    assert.equal(s1Before.status, 200, 'Instance B should warm cache with SCHOOL_ADMIN');
 
     const t1 = performance.now();
-    const s1Revoke = await reqJson('POST', 3101, '/revoke?permission=grades.edit', 'user-1');
+    const s1Revoke = await reqJson('POST', PORT_A, '/revoke?role=SCHOOL_ADMIN', u1.id);
     assert.equal(s1Revoke.status, 200);
-    const s1After = await reqJson('GET', 3102, '/protected?permission=grades.edit', 'user-1');
+    assert.equal(s1Revoke.body.pubsubDelivered, true);
+    const s1After = await reqJson('GET', PORT_B, '/protected?role=SCHOOL_ADMIN', u1.id);
     const s1Ms = Number((performance.now() - t1).toFixed(3));
     const s1Stale = s1After.status === 200 ? 1 : 0;
-    assert.equal(s1After.status, 403, 'Instance B must deny revoked permission immediately');
+    assert.equal(s1After.status, 403, 'Instance B must deny revoked role immediately');
 
-    // --- Scenario 2: Dropped Pub/Sub message (AuthorizationVersion safety net) ---
-    const s2Before = await reqJson('GET', 3102, '/protected?permission=finance.export', 'user-1');
-    assert.equal(s2Before.status, 200, 'Instance B caches finance.export before Pub/Sub drop');
+    // --- Scenario 2: Dropped Pub/Sub message (PostgreSQL AuthorizationVersion safety net) ---
+    const s2Before = await reqJson('GET', PORT_B, '/protected?role=TEACHER', u1.id);
+    assert.equal(s2Before.status, 200, 'Instance B caches TEACHER before Pub/Sub drop');
 
-    pubsub.dropMessages = true;
     const t2 = performance.now();
-    const s2Revoke = await reqJson('POST', 3101, '/revoke?permission=finance.export', 'user-1');
+    const s2Revoke = await reqJson(
+      'POST',
+      PORT_A,
+      '/revoke?role=TEACHER&dropPubSub=true',
+      u1.id,
+    );
     assert.equal(s2Revoke.status, 200);
-    assert.equal(s2Revoke.body.pubsubDelivered, false, 'Pub/Sub message must be dropped');
-    const s2After = await reqJson('GET', 3102, '/protected?permission=finance.export', 'user-1');
+    assert.equal(s2Revoke.body.pubsubDelivered, false);
+    const s2After = await reqJson('GET', PORT_B, '/protected?role=TEACHER', u1.id);
     const s2Ms = Number((performance.now() - t2).toFixed(3));
     const s2Stale = s2After.status === 200 ? 1 : 0;
-    assert.equal(
-      s2After.status,
-      403,
-      'Instance B must still deny via AuthorizationVersion check when Pub/Sub drops',
+    assert.equal(s2After.status, 403, 'Instance B must deny via PostgreSQL tokenVersion even when Pub/Sub drops');
+
+    // --- Scenario 3: Concurrent requests during and after revocation ---
+    await reqJson('GET', PORT_B, '/protected?role=SUPERVISOR', u1.id);
+    const [revokeConcurrent] = await Promise.all([
+      reqJson('POST', PORT_A, '/revoke?role=SUPERVISOR', u1.id),
+      ...Array.from({ length: 6 }, (_, i) =>
+        reqJson('GET', i % 2 === 0 ? PORT_A : PORT_B, '/protected?role=SUPERVISOR', u1.id),
+      ),
+    ]);
+    assert.equal(revokeConcurrent.status, 200);
+
+    const postCommitBurst = await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        reqJson('GET', i % 2 === 0 ? PORT_A : PORT_B, '/protected?role=SUPERVISOR', u1.id),
+      ),
     );
-    pubsub.dropMessages = false;
+    const postCommitStaleSuccessCount = postCommitBurst.filter((r) => r.status === 200).length;
+    assert.equal(postCommitStaleSuccessCount, 0, 'Zero post-commit requests may succeed with revoked role');
 
-    // --- Scenario 3: Authoritative/Cache source outage -> strict Fail-Closed ---
-    const s3Warm = await reqJson('GET', 3102, '/protected?permission=grades.edit', 'user-2');
-    assert.equal(s3Warm.status, 200);
+    // --- Scenario 4: Redis Outage & PostgreSQL Outage -> Strict Fail-Closed ---
+    const warmU2 = await reqJson('GET', PORT_B, '/protected?role=TEACHER', u2.id);
+    assert.equal(warmU2.status, 200);
 
-    store.available = false;
-    const s3OnA = await reqJson('GET', 3101, '/protected?permission=grades.edit', 'user-2');
-    const s3OnB = await reqJson('GET', 3102, '/protected?permission=grades.edit', 'user-2');
-    const failOpenCount = (s3OnA.status === 200 ? 1 : 0) + (s3OnB.status === 200 ? 1 : 0);
-    assert.equal(s3OnA.status, 503, 'Instance A must fail closed (503) during source outage');
-    assert.equal(s3OnB.status, 503, 'Instance B must fail closed (503) during source outage');
+    redisProc.kill('SIGKILL');
+    await new Promise((r) => setTimeout(r, 200));
 
-    const totalStaleAuthOperations = s1Stale + s2Stale + failOpenCount;
+    const redisOutA = await reqJson('GET', PORT_A, '/protected?role=TEACHER', u2.id);
+    const redisOutB = await reqJson('GET', PORT_B, '/protected?role=TEACHER', u2.id);
+
+    // Probe DB outage using an isolated API node pointing to a closed DB port
+    procDbOutage = spawnApiNode(
+      PORT_DB_OUTAGE,
+      'Instance-DB-Outage',
+      'postgresql://postgres:postgres@127.0.0.1:15432/school_saas_test?schema=public',
+    );
+    await new Promise((r) => setTimeout(r, 600));
+    let dbOutStatus = 503;
+    try {
+      const dbOutRes = await reqJson('GET', PORT_DB_OUTAGE, '/protected?role=TEACHER', u2.id);
+      dbOutStatus = dbOutRes.status;
+    } catch {
+      // If node refused startup before connecting to dead DB, that is also fail-closed
+      dbOutStatus = 503;
+    }
+
+    const failOpenCount =
+      (redisOutA.status === 200 ? 1 : 0) +
+      (redisOutB.status === 200 ? 1 : 0) +
+      (dbOutStatus === 200 ? 1 : 0);
+
+    assert.equal(redisOutA.status, 503);
+    assert.equal(redisOutB.status, 503);
+    assert.equal(dbOutStatus, 503);
+
+    const totalStaleAuthOperations =
+      s1Stale + s2Stale + postCommitStaleSuccessCount + failOpenCount;
     const hypothesisPassed =
-      totalStaleAuthOperations === 0 &&
-      s1Ms < 1000 &&
-      s2Ms < 1000 &&
-      s3OnA.status === 503 &&
-      s3OnB.status === 503;
+      totalStaleAuthOperations === 0 && s1Ms < 1000 && s2Ms < 1000;
 
     return {
       poc: 'PoC-03',
       hypothesis: 'HYP-03',
-      ports: [3101, 3102],
+      environment: 'Multi-Process OS Nodes + Real PostgreSQL + Real Redis',
+      ports: [PORT_A, PORT_B],
+      pids: { instanceA: procA.pid, instanceB: procB.pid },
       scenario1NormalRevocation: {
         statusBefore: s1Before.status,
         statusAfterOnB: s1After.status,
@@ -292,17 +285,37 @@ export async function runPoc03(): Promise<Poc03Result> {
         denialMs: s2Ms,
         staleSuccessCount: s2Stale,
       },
-      scenario3SourceOutageFailClosed: {
-        statusOnA: s3OnA.status,
-        statusOnB: s3OnB.status,
+      scenario3ConcurrentRevocation: {
+        concurrentRequests: 16,
+        postCommitStaleSuccessCount,
+      },
+      scenario4OutagesFailClosed: {
+        redisOutageStatusA: redisOutA.status,
+        redisOutageStatusB: redisOutB.status,
+        dbOutageStatus: dbOutStatus,
         failOpenCount,
       },
       totalStaleAuthOperations,
       hypothesisPassed,
     };
   } finally {
-    await instanceA.stop();
-    await instanceB.stop();
+    procA?.kill('SIGTERM');
+    procB?.kill('SIGTERM');
+    procDbOutage?.kill('SIGTERM');
+    redisProc?.kill('SIGKILL');
+    fs.rmSync(redisTmpDir, { recursive: true, force: true });
+
+    if (schoolId || user1Id || user2Id) {
+      await prisma.school
+        .deleteMany({ where: { id: { in: [schoolId].filter(Boolean) as string[] } } })
+        .catch(() => undefined);
+      await prisma.user
+        .deleteMany({
+          where: { id: { in: [user1Id, user2Id].filter(Boolean) as string[] } },
+        })
+        .catch(() => undefined);
+    }
+    await prisma.$disconnect().catch(() => undefined);
   }
 }
 

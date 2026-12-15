@@ -11,6 +11,10 @@ import { NestFactory } from '@nestjs/core';
  *   An explicit SectorManifest registry for 3 sectors (SEC-04, SEC-05, SEC-08) in NestJS
  *   detects dependency cycles, duplicate keys, and missing dependencies at startup in < 100ms
  *   without DI circular-dependency complexity.
+ *
+ * Note:
+ *   Experimental `dependsOn` edges used in this PoC (e.g., SEC-05 -> SEC-04, SEC-08 -> [SEC-04, SEC-05])
+ *   are synthetic test topology only for DAG validation — NOT approved production sector dependencies.
  */
 
 export interface SectorManifest {
@@ -145,28 +149,32 @@ export interface Poc01Result {
   cycleDetected: boolean;
   duplicateDetected: boolean;
   missingDependencyDetected: boolean;
+  experimentalTopologyNote: string;
   hypothesisPassed: boolean;
 }
 
 export async function runPoc01(): Promise<Poc01Result> {
+  // Official sector names:
+  // SEC-04 = Academic Management, SEC-05 = Students & Admissions, SEC-08 = Communication & Groups
+  // (Experimental dependsOn edges below are synthetic test topology only, not approved production deps)
   const validManifests: SectorManifest[] = [
     {
       key: 'SEC-04',
-      name: 'Student Affairs',
+      name: 'Academic Management',
       version: '1.0.0',
       dependsOn: [],
-      permissions: ['students.view', 'students.manage'],
-    },
-    {
-      key: 'SEC-05',
-      name: 'Academic & Classes',
-      version: '1.0.0',
-      dependsOn: ['SEC-04'],
       permissions: ['academic.view', 'academic.manage'],
     },
     {
+      key: 'SEC-05',
+      name: 'Students & Admissions',
+      version: '1.0.0',
+      dependsOn: ['SEC-04'],
+      permissions: ['students.view', 'students.manage'],
+    },
+    {
       key: 'SEC-08',
-      name: 'Communication',
+      name: 'Communication & Groups',
       version: '1.0.0',
       dependsOn: ['SEC-04', 'SEC-05'],
       permissions: ['communication.view', 'communication.send'],
@@ -206,7 +214,7 @@ export async function runPoc01(): Promise<Poc01Result> {
   // Case 3: Duplicate sector key must fail NestJS startup
   const duplicateManifests: SectorManifest[] = [
     validManifests[0],
-    { ...validManifests[0], name: 'Duplicate Student Affairs' },
+    { ...validManifests[0], name: 'Duplicate Academic Management' },
   ];
   let duplicateDetected = false;
   try {
@@ -221,7 +229,7 @@ export async function runPoc01(): Promise<Poc01Result> {
 
   // Case 4: Missing dependency must fail NestJS startup
   const missingDepManifests: SectorManifest[] = [
-    { key: 'SEC-08', name: 'Comm', version: '1.0.0', dependsOn: ['SEC-99'], permissions: [] },
+    { key: 'SEC-08', name: 'Communication & Groups', version: '1.0.0', dependsOn: ['SEC-99'], permissions: [] },
   ];
   let missingDependencyDetected = false;
   try {
@@ -252,6 +260,8 @@ export async function runPoc01(): Promise<Poc01Result> {
     cycleDetected,
     duplicateDetected,
     missingDependencyDetected,
+    experimentalTopologyNote:
+      'Experimental dependsOn edges (SEC-05->SEC-04, SEC-08->[SEC-04,SEC-05]) are synthetic test topology only, not approved production sector dependencies.',
     hypothesisPassed,
   };
 }
