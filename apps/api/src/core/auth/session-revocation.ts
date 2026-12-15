@@ -4,7 +4,24 @@ export type SessionRevocationListener = (
   userIds: readonly string[],
 ) => void | Promise<void>;
 
+export type SchoolRevocationListener = (
+  schoolId: string,
+  maxAuthSeq?: number,
+) => void | Promise<void>;
+
+let socketAuthSeq = 0;
+
+/**
+ * Monotonic sequence used to distinguish WebSocket connections authenticated
+ * before vs. after a school-disable / re-enable transition.
+ */
+export function nextSocketAuthSeq(): number {
+  socketAuthSeq += 1;
+  return socketAuthSeq;
+}
+
 const revocationListeners = new Set<SessionRevocationListener>();
+const schoolRevocationListeners = new Set<SchoolRevocationListener>();
 
 /**
  * Registers a post-commit listener (e.g. WebSocket gateway) to disconnect active
@@ -39,6 +56,37 @@ export function notifyUsersRevoked(userIds: Iterable<string>): void {
       }
     } catch {
       // Best-effort post-commit notification; DB tokenVersion remains authoritative.
+    }
+  }
+}
+
+export function registerSchoolRevocationListener(
+  listener: SchoolRevocationListener,
+): () => void {
+  schoolRevocationListeners.add(listener);
+  return () => {
+    schoolRevocationListeners.delete(listener);
+  };
+}
+
+/**
+ * Notifies registered listeners AFTER a school has been disabled so school-scoped
+ * WebSocket sessions are disconnected without revoking tokens for other schools.
+ */
+export function notifySchoolDisabled(schoolId: string, maxAuthSeq?: number): void {
+  const normalized = typeof schoolId === 'string' ? schoolId.trim() : '';
+  if (!normalized) return;
+
+  for (const listener of schoolRevocationListeners) {
+    try {
+      const result = listener(normalized, maxAuthSeq);
+      if (result && typeof (result as Promise<void>).catch === 'function') {
+        (result as Promise<void>).catch(() => {
+          // Best-effort post-commit notification; DB isActive remains authoritative.
+        });
+      }
+    } catch {
+      // Best-effort post-commit notification; DB isActive remains authoritative.
     }
   }
 }

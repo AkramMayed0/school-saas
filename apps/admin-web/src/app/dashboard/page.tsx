@@ -432,6 +432,42 @@ export default function SchoolDashboardPage() {
     );
   }, [router, loadAll]);
 
+  useEffect(() => {
+    const onSchoolDisabled = (event: Event) => {
+      const detail = (event as CustomEvent<{ schoolId?: string; message?: string }>).detail;
+      const updated = getSession();
+      if (!updated) {
+        router.replace('/login?reason=session_expired');
+        return;
+      }
+      setSession(updated);
+      if (detail?.schoolId && detail.schoolId === schoolId) {
+        const nextSchool = updated.memberships[0];
+        if (!nextSchool) {
+          setError(detail.message || 'No active school membership remaining');
+          return;
+        }
+        const roles = nextSchool.roles || [];
+        const manageAllowed =
+          roles.includes('SCHOOL_ADMIN') || roles.includes('VICE_PRINCIPAL');
+        const staffAllowed =
+          manageAllowed || roles.includes('SUPERVISOR') || roles.includes('TEACHER');
+        setSchoolId(nextSchool.schoolId);
+        if (staffAllowed) {
+          loadAll(
+            nextSchool.schoolId,
+            nextSchool.activeModules.includes('GROUPS'),
+            manageAllowed,
+          );
+        }
+      }
+    };
+    window.addEventListener('school_saas:school_disabled', onSchoolDisabled);
+    return () => {
+      window.removeEventListener('school_saas:school_disabled', onSchoolDisabled);
+    };
+  }, [router, schoolId, loadAll]);
+
   function toggleLocale() {
     const next: Locale = locale === 'ar' ? 'en' : 'ar';
     setLocale(next);

@@ -2295,6 +2295,8 @@ export class SchoolAdminService {
       });
     });
 
+    notifyUsersRevoked([profile.userId]);
+
     if (actorUserId) {
       await this.auditLog.log({
         schoolId,

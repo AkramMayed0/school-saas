@@ -167,7 +167,7 @@ export function GroupsScreen({
   useEffect(() => {
     if (!token || !selectedGroup?.id) return;
     const groupId = selectedGroup.id;
-    const socket = createCommunicationSocket(token);
+    const socket = createCommunicationSocket(token, schoolId);
     socket.emit('join_group', groupId);
 
     socket.on('group_post', (payload: { groupId: string; post: PostItem }) => {

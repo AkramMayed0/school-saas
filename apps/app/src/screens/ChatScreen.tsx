@@ -129,7 +129,7 @@ export function ChatScreen({
 
   useEffect(() => {
     if (!token) return;
-    const socket = createCommunicationSocket(token);
+    const socket = createCommunicationSocket(token, schoolId);
     if (activeConv?.id) {
       socket.emit('join_conversation', activeConv.id);
     }
@@ -144,7 +144,7 @@ export function ChatScreen({
     return () => {
       socket.disconnect();
     };
-  }, [token, activeConv?.id, onRefreshConversations]);
+  }, [token, schoolId, activeConv?.id, onRefreshConversations]);
 
   useEffect(() => {
     return () => onSubScreenChange?.(false);
