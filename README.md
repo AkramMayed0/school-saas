@@ -9,14 +9,14 @@ A multi-tenant, modular School Management & Communication SaaS platform built as
 ```text
 school-saas/
 ├── apps/
-│   ├── api/          # NestJS 11 REST API, Socket.IO gateway, Prisma ORM (MySQL)
+│   ├── api/          # NestJS 11 REST API, Socket.IO gateway, Prisma ORM (PostgreSQL)
 │   ├── admin-web/    # Next.js 15 + Tailwind CSS web dashboard (RTL Arabic / English)
 │   └── app/          # Expo / React Native mobile & web app (students & parents)
 ├── packages/
 │   └── shared/       # Shared enums, roles, and module catalog metadata
 ├── package.json
 ├── pnpm-workspace.yaml
-└── start-all.bat     # Windows helper script to start MySQL, API, Admin Web, and Expo Web
+└── start-all.bat     # Windows helper script to check PostgreSQL and start API, Admin Web, and Expo Web
 ```
 
 ---
@@ -24,7 +24,7 @@ school-saas/
 ## Tech Stack
 
 - **Monorepo & Package Manager:** `pnpm` workspaces, TypeScript
-- **Backend (`@school-saas/api`):** NestJS 11, Prisma 6, MySQL, JWT (`passport-jwt`), Socket.IO, `class-validator`
+- **Backend (`@school-saas/api`):** NestJS 11, Prisma 6, PostgreSQL, JWT (`passport-jwt`), Socket.IO, `class-validator`
 - **Admin Web (`@school-saas/admin-web`):** Next.js 15, React 19, Tailwind CSS, Lucide Icons, `socket.io-client`
 - **Mobile / User App (`@school-saas/app`):** Expo 58, React Native 0.88, `expo-blur`, `socket.io-client`
 
@@ -51,7 +51,7 @@ school-saas/
 
 - **Node.js** (v20+ recommended)
 - **pnpm**
-- **MySQL** (e.g., local MySQL or XAMPP running on port `3306`)
+- **PostgreSQL** (local PostgreSQL running on port `5432`)
 
 ---
 
@@ -77,7 +77,7 @@ cp apps/admin-web/.env.example apps/admin-web/.env.local
 
 **`apps/api/.env`**
 ```env
-DATABASE_URL="mysql://root:@localhost:3306/school_saas"
+DATABASE_URL="postgresql://postgres:postgres@localhost:5432/school_saas?schema=public"
 JWT_SECRET="change-me-in-production"
 JWT_EXPIRES_IN="7d"
 PORT=3001
@@ -90,7 +90,7 @@ NEXT_PUBLIC_API_URL=http://localhost:3001/api
 
 ### 3. Initialize the Database
 
-Make sure MySQL is running and the `school_saas` database exists, then generate the Prisma client, apply migrations, and optionally seed sample data:
+Make sure PostgreSQL is running and the `school_saas` database exists, then generate the Prisma client, apply migrations, and optionally seed sample data:
 
 ```bash
 pnpm db:generate
@@ -119,7 +119,7 @@ pnpm dev:admin
 pnpm dev:app
 ```
 
-On Windows with XAMPP MySQL, you can also launch all services at once using:
+On Windows, you can also launch all services at once using:
 
 ```bat
 start-all.bat

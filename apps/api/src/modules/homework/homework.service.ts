@@ -366,8 +366,8 @@ export class HomeworkService {
       where: {
         schoolId,
         studentProfileId: dto.studentProfileId,
-        subjectName,
-        term,
+        subjectName: { equals: subjectName, mode: 'insensitive' },
+        term: { equals: term, mode: 'insensitive' },
       },
     });
 

@@ -119,7 +119,12 @@ export class SchoolAdminService {
             schoolId,
             OR: [
               { teacherUserId: userId },
-              { teacherName: membership.user.fullName },
+              {
+                teacherName: {
+                  equals: membership.user.fullName,
+                  mode: 'insensitive',
+                },
+              },
             ],
           },
           select: { classroomId: true },
