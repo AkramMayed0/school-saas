@@ -275,7 +275,7 @@ export class SchoolAdminController {
     SchoolRole.TEACHER,
   )
   @UseGuards(RateLimitGuard)
-  @RateLimit(20, 60)
+  @RateLimit(20, 60, 'EXPORT_IMPORT')
   @Get('students/export')
   async exportStudentsCsv(
     @Req()
@@ -336,6 +336,8 @@ export class SchoolAdminController {
     );
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(20, 60, 'EXPORT_IMPORT')
   @Get('students/import-template')
   async getImportTemplate(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -354,7 +356,7 @@ export class SchoolAdminController {
   }
 
   @UseGuards(RateLimitGuard)
-  @RateLimit(20, 60)
+  @RateLimit(20, 60, 'EXPORT_IMPORT')
   @Post('students/bulk-preview')
   @Header('Cache-Control', 'no-store')
   previewBulkImportStudents(
@@ -462,7 +464,7 @@ export class SchoolAdminController {
   }
 
   @UseGuards(RateLimitGuard)
-  @RateLimit(15, 60)
+  @RateLimit(15, 60, 'SENSITIVE_WRITE')
   @Post('students/:id/reset-password')
   resetStudentPassword(
     @Req() req: { schoolId: string },
@@ -479,7 +481,7 @@ export class SchoolAdminController {
   }
 
   @UseGuards(RateLimitGuard)
-  @RateLimit(10, 60)
+  @RateLimit(10, 60, 'EXPORT_IMPORT')
   @RequirePermission('students.import')
   @Post('students/bulk')
   @Header('Cache-Control', 'no-store')
