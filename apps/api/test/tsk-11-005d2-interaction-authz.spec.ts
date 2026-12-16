@@ -413,12 +413,13 @@ test('AC-005D2-01 (Negative): CustomRole without write permissions cannot bypass
     http('POST', '/api/attendance/record', fx.restrictedTeacherAToken, fx.schoolAId, {
       classroomId: fx.classroomA1Id,
       date: '2026-12-17',
-      entries: [{ studentProfileId: fx.studentA1ProfileId, status: 'PRESENT' }],
+      records: [{ studentProfileId: fx.studentA1ProfileId, status: 'PRESENT' }],
     }),
     http('POST', '/api/attendance/behavior', fx.restrictedTeacherAToken, fx.schoolAId, {
       studentProfileId: fx.studentA1ProfileId,
-      type: 'POSITIVE',
-      title: 'Good',
+      points: 5,
+      category: 'Conduct',
+      note: 'Good',
     }),
     http('POST', '/api/homework', fx.restrictedTeacherAToken, fx.schoolAId, {
       classroomId: fx.classroomA1Id,
@@ -430,7 +431,6 @@ test('AC-005D2-01 (Negative): CustomRole without write permissions cannot bypass
       studentProfileId: fx.studentA1ProfileId,
       subjectName: 'Math',
       term: 'T1',
-      title: 'Quiz',
       score: 9,
       maxScore: 10,
     }),
@@ -469,7 +469,6 @@ test('AC-005D2-01 (Negative): SUPERVISOR, STUDENT, PARENT, TEACHER denied on una
       studentProfileId: fx.studentA1ProfileId,
       subjectName: 'Math',
       term: 'T1',
-      title: 'Sup Quiz',
       score: 8,
       maxScore: 10,
     }),
@@ -484,7 +483,7 @@ test('AC-005D2-01 (Negative): SUPERVISOR, STUDENT, PARENT, TEACHER denied on una
     http('POST', '/api/attendance/record', fx.studentA1Token, fx.schoolAId, {
       classroomId: fx.classroomA1Id,
       date: '2026-12-17',
-      entries: [{ studentProfileId: fx.studentA1ProfileId, status: 'PRESENT' }],
+      records: [{ studentProfileId: fx.studentA1ProfileId, status: 'PRESENT' }],
     }),
     http('GET', `/api/attendance/classroom/${fx.classroomA1Id}`, fx.parentA1Token, fx.schoolAId),
     http('POST', `/api/groups/${fx.groupA1Id}/posts`, fx.parentA1Token, fx.schoolAId, {
@@ -503,7 +502,7 @@ test('AC-005D2-02 (Positive): Authorized TEACHER, STUDENT, and PARENT flows succ
   const recAtt = await http('POST', '/api/attendance/record', fx.teacherAToken, fx.schoolAId, {
     classroomId: fx.classroomA1Id,
     date: '2026-12-17',
-    entries: [{ studentProfileId: fx.studentA1ProfileId, status: 'PRESENT' }],
+    records: [{ studentProfileId: fx.studentA1ProfileId, status: 'PRESENT' }],
   });
   assert.equal(recAtt.status, 201);
 
@@ -511,7 +510,6 @@ test('AC-005D2-02 (Positive): Authorized TEACHER, STUDENT, and PARENT flows succ
     studentProfileId: fx.studentA1ProfileId,
     subjectName: 'Math',
     term: 'T1',
-    title: 'Midterm',
     score: 18,
     maxScore: 20,
   });
