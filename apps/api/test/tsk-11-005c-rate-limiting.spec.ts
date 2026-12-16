@@ -25,6 +25,7 @@ import { getJwtSecret } from '../src/core/config/security-config';
 import { JwtAuthGuard } from '../src/core/guards/jwt-auth.guard';
 import {
   InMemoryRateLimitStore,
+  MAX_ANON_BUCKETS,
   MAX_BUCKETS,
   RATE_LIMIT_KEY,
   RATE_LIMIT_STORE,
@@ -396,8 +397,10 @@ test('AC-005C-02: spoofing x-school-id or X-Forwarded-For (TRUST_PROXY != true) 
 test('AC-005C-02 (TRUST_PROXY=true / hop-count=1): spoofed left-side X-Forwarded-For cannot bypass real proxy-appended client IP', async () => {
   const prevLimit = process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT;
   const prevTrust = process.env.TRUST_PROXY;
+  const prevTrustedIps = process.env.TRUSTED_PROXY_IPS;
   process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT = '2';
   process.env.TRUST_PROXY = 'true';
+  process.env.TRUSTED_PROXY_IPS = '127.0.0.1,::1';
   rateLimitGuard.resetStore();
 
   try {
@@ -427,14 +430,18 @@ test('AC-005C-02 (TRUST_PROXY=true / hop-count=1): spoofed left-side X-Forwarded
     else process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT = prevLimit;
     if (prevTrust === undefined) delete process.env.TRUST_PROXY;
     else process.env.TRUST_PROXY = prevTrust;
+    if (prevTrustedIps === undefined) delete process.env.TRUSTED_PROXY_IPS;
+    else process.env.TRUSTED_PROXY_IPS = prevTrustedIps;
   }
 });
 
 test('AC-005C-02 (TRUST_PROXY=2): multi-hop reverse proxy selects the exact client IP from the right', async () => {
   const prevLimit = process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT;
   const prevTrust = process.env.TRUST_PROXY;
+  const prevTrustedIps = process.env.TRUSTED_PROXY_IPS;
   process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT = '2';
   process.env.TRUST_PROXY = '2';
+  process.env.TRUSTED_PROXY_IPS = '127.0.0.1,::1';
   rateLimitGuard.resetStore();
 
   try {
@@ -484,6 +491,8 @@ test('AC-005C-02 (TRUST_PROXY=2): multi-hop reverse proxy selects the exact clie
     else process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT = prevLimit;
     if (prevTrust === undefined) delete process.env.TRUST_PROXY;
     else process.env.TRUST_PROXY = prevTrust;
+    if (prevTrustedIps === undefined) delete process.env.TRUSTED_PROXY_IPS;
+    else process.env.TRUSTED_PROXY_IPS = prevTrustedIps;
   }
 });
 
@@ -914,6 +923,23 @@ test('AC-005C-02 (TRUSTED_PROXY_IPS & IP Validation): direct untrusted peer and 
       429,
       'Malformed X-Forwarded-For must fail closed to socket remoteAddress',
     );
+
+    // 3. TRUST_PROXY=true WITHOUT TRUSTED_PROXY_IPS fails closed and ignores X-Forwarded-For
+    rateLimitGuard.resetStore();
+    delete process.env.TRUSTED_PROXY_IPS;
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': '198.51.100.10' })).status,
+      201,
+    );
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': '198.51.100.11' })).status,
+      201,
+    );
+    assert.equal(
+      (await http('POST', '/api/auth/login', { 'x-forwarded-for': '198.51.100.12' })).status,
+      429,
+      'TRUST_PROXY=true without TRUSTED_PROXY_IPS must fail closed to direct IP',
+    );
   } finally {
     if (prevLimit === undefined) delete process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT;
     else process.env.RATE_LIMIT_AUTH_LOGIN_LIMIT = prevLimit;
@@ -922,4 +948,59 @@ test('AC-005C-02 (TRUSTED_PROXY_IPS & IP Validation): direct untrusted peer and 
     if (prevTrustedIps === undefined) delete process.env.TRUSTED_PROXY_IPS;
     else process.env.TRUSTED_PROXY_IPS = prevTrustedIps;
   }
+});
+
+test('Shared School NAT + Pre-Auth IP Gate: valid JWT users never increment PRE_AUTH_IP, while invalid JWT 401 floods are blocked before DB lookup', async () => {
+  const prevPreAuthLimit = process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT;
+  const prevSensitiveReadLimit = process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT;
+  process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT = '1';
+  process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT = '5';
+  rateLimitGuard.resetStore();
+  jwtDbLookupCount = 0;
+
+  try {
+    // 1. Multiple valid JWT users on the SAME school NAT IP exceed PRE_AUTH_IP_LIMIT=1 in total requests
+    //    and ALL succeed because valid 200 responses never increment PRE_AUTH_IP.
+    for (let i = 0; i < 3; i++) {
+      const resA = await http('GET', '/api/auth/me', { Authorization: `Bearer ${jwtUserAToken}` });
+      assert.equal(resA.status, 200);
+      const resB = await http('GET', '/api/auth/me', { Authorization: `Bearer ${jwtUserBToken}` });
+      assert.equal(resB.status, 200);
+    }
+
+    // 2. Now send 1 invalid Bearer token (401 from JwtAuthGuard) -> increments PRE_AUTH_IP to 1
+    const bad1 = await http('GET', '/api/auth/me', { Authorization: 'Bearer invalid.jwt.token' });
+    assert.equal(bad1.status, 401);
+
+    // Give finish listener a tick to record the 401
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 3. Next invalid Bearer token is blocked with 429 BEFORE JwtAuthGuard / DB lookup
+    const lookupsBefore = jwtDbLookupCount;
+    const bad2 = await http('GET', '/api/auth/me', { Authorization: 'Bearer invalid.jwt.token' });
+    assert.equal(bad2.status, 429);
+    assert.equal(jwtDbLookupCount, lookupsBefore);
+  } finally {
+    if (prevPreAuthLimit === undefined) delete process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT;
+    else process.env.RATE_LIMIT_PRE_AUTH_IP_LIMIT = prevPreAuthLimit;
+    if (prevSensitiveReadLimit === undefined) delete process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT;
+    else process.env.RATE_LIMIT_SENSITIVE_READ_LIMIT = prevSensitiveReadLimit;
+  }
+});
+
+test('InMemoryRateLimitStore: anonymous/pre-auth flood saturating MAX_ANON_BUCKETS never affects unrelated authenticated users', () => {
+  const store = new InMemoryRateLimitStore();
+  const baseNow = 1_000_000;
+
+  // Flood anonymous/pre-auth pool past MAX_ANON_BUCKETS
+  for (let i = 0; i < MAX_ANON_BUCKETS + 500; i++) {
+    store.increment(`PRE_AUTH:GET:/api/auth/me:198.51.100.${i}`, 60_000, baseNow);
+  }
+
+  // Unrelated authenticated user gets their own clean bucket (count === 1), completely unaffected
+  const authUser1 = store.increment('GET:/api/roles:user-1:school-A:10.0.0.1', 60_000, baseNow);
+  const authUser2 = store.increment('GET:/api/roles:user-2:school-B:10.0.0.2', 60_000, baseNow);
+  assert.equal(authUser1.count, 1, 'Authenticated user 1 must not be affected by anon overflow');
+  assert.equal(authUser2.count, 1, 'Authenticated user 2 must not be affected by anon overflow');
+  assert.ok(store.size <= MAX_BUCKETS + 128, 'Total store size must remain bounded');
 });

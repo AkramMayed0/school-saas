@@ -90,69 +90,103 @@ export interface BucketEntry {
  */
 export interface RateLimitStore {
   increment(key: string, ttlMs: number, now: number): BucketEntry;
+  peekCount?(key: string, now: number): number;
   reset?(): void;
 }
 
 export const MAX_BUCKETS = 10_000;
+export const MAX_ANON_BUCKETS = 5_000;
+export const MAX_AUTH_BUCKETS = 5_000;
 const PRUNE_THRESHOLD = 1_000;
 const MAX_TRUSTED_PROXY_HOPS = 10;
-const OVERFLOW_BUCKET_KEY = '__RATE_LIMIT_OVERFLOW__';
+const AUTH_OVERFLOW_SHARDS = 64;
+const ANON_OVERFLOW_SHARDS = 16;
+
+function isAnonOrPreAuthKey(key: string): boolean {
+  return key.startsWith('PRE_AUTH:') || key.includes(':anon:');
+}
+
+function hashKeyShard(key: string, shards: number): number {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % shards;
+}
 
 export class InMemoryRateLimitStore implements RateLimitStore {
-  private readonly buckets = new Map<string, BucketEntry>();
+  private readonly authBuckets = new Map<string, BucketEntry>();
+  private readonly anonBuckets = new Map<string, BucketEntry>();
+
+  peekCount(key: string, now = Date.now()): number {
+    const pool = isAnonOrPreAuthKey(key) ? this.anonBuckets : this.authBuckets;
+    const entry = pool.get(key);
+    return entry && entry.resetAt > now ? entry.count : 0;
+  }
 
   increment(key: string, ttlMs: number, now: number): BucketEntry {
-    const existing = this.buckets.get(key);
+    const isAnon = isAnonOrPreAuthKey(key);
+    const pool = isAnon ? this.anonBuckets : this.authBuckets;
+    const cap = isAnon ? MAX_ANON_BUCKETS : MAX_AUTH_BUCKETS;
+
+    const existing = pool.get(key);
     if (existing && existing.resetAt > now) {
       existing.count += 1;
       return existing;
     }
 
     if (existing) {
-      this.buckets.delete(key);
+      pool.delete(key);
     }
 
-    this.pruneExpired(now);
+    this.pruneExpiredPool(pool, now);
 
-    // Never evict active unexpired counters when MAX_BUCKETS is reached;
-    // preserve all active buckets and route overflow keys to a bounded saturation bucket.
-    if (this.buckets.size >= MAX_BUCKETS) {
-      const overflow = this.buckets.get(OVERFLOW_BUCKET_KEY);
+    // Never evict active unexpired counters when pool cap is reached;
+    // keep auth and anon/pre-auth pools strictly isolated and shard overflow
+    // so an unauthenticated flood never impacts unrelated authenticated users.
+    if (pool.size >= cap) {
+      const shards = isAnon ? ANON_OVERFLOW_SHARDS : AUTH_OVERFLOW_SHARDS;
+      const prefix = isAnon ? '__ANON_OVERFLOW_' : '__AUTH_OVERFLOW_';
+      const overflowKey = `${prefix}${hashKeyShard(key, shards)}__`;
+      const overflow = pool.get(overflowKey);
       if (overflow && overflow.resetAt > now) {
         overflow.count += 1;
         return overflow;
       }
       const saturated: BucketEntry = { count: 1, resetAt: now + ttlMs };
-      this.buckets.set(OVERFLOW_BUCKET_KEY, saturated);
+      pool.set(overflowKey, saturated);
       return saturated;
     }
 
     const entry: BucketEntry = { count: 1, resetAt: now + ttlMs };
-    this.buckets.set(key, entry);
+    pool.set(key, entry);
     return entry;
   }
 
   hasActiveKey(key: string, now = Date.now()): boolean {
-    const entry = this.buckets.get(key);
+    const pool = isAnonOrPreAuthKey(key) ? this.anonBuckets : this.authBuckets;
+    const entry = pool.get(key);
     return Boolean(entry && entry.resetAt > now);
   }
 
   reset(): void {
-    this.buckets.clear();
+    this.authBuckets.clear();
+    this.anonBuckets.clear();
   }
 
   get size(): number {
-    return this.buckets.size;
+    return this.authBuckets.size + this.anonBuckets.size;
   }
 
-  private pruneExpired(now: number): void {
-    if (this.buckets.size < PRUNE_THRESHOLD) {
+  private pruneExpiredPool(pool: Map<string, BucketEntry>, now: number): void {
+    if (pool.size < PRUNE_THRESHOLD) {
       return;
     }
 
-    for (const [k, v] of this.buckets.entries()) {
+    for (const [k, v] of pool.entries()) {
       if (v.resetAt <= now) {
-        this.buckets.delete(k);
+        pool.delete(k);
       }
     }
   }
@@ -313,9 +347,12 @@ export class RateLimitGuard implements CanActivate {
 
   /**
    * Pre-auth IP-only gate executed by GlobalRateLimitGuard before JwtAuthGuard/RolesGuard
-   * on authenticated routes. Stops unauthenticated/unauthorized 401/403 floods before DB
-   * lookups without double-counting against the post-auth per-user policy and without
-   * colliding with legitimate users behind a shared school NAT IP.
+   * on authenticated routes.
+   * - Requests WITHOUT a Bearer token are counted immediately (guaranteed 401 flood).
+   * - Requests WITH a Bearer token are checked against the current failure count; if not
+   *   yet blocked, they are ONLY counted if the response ends with 401 or 403!
+   *   Thus legitimate authenticated users behind a shared school NAT IP (200/201) add
+   *   ZERO hits to PRE_AUTH_IP and are never throttled by shared school traffic.
    */
   enforcePreAuthIpGate(context: ExecutionContext): boolean {
     if (process.env.RATE_LIMIT_PRE_AUTH_ENABLED === 'false') {
@@ -335,6 +372,41 @@ export class RateLimitGuard implements CanActivate {
     const routePath = this.resolveRoutePath(req);
     const method = String(req.method || 'GET').toUpperCase();
     const key = `PRE_AUTH:${method}:${routePath}:${ip}`;
+
+    const authHeader = req.headers?.authorization;
+    const authStr = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+    const hasBearer = typeof authStr === 'string' && /^Bearer\s+\S+/i.test(authStr);
+
+    if (hasBearer) {
+      const currentCount = this.store.peekCount ? this.store.peekCount(key, now) : 0;
+      if (currentCount >= config.limit) {
+        const retryAfterSec = config.ttlSeconds;
+        if (res && typeof res.setHeader === 'function') {
+          res.setHeader('X-RateLimit-Limit', String(config.limit));
+          res.setHeader('X-RateLimit-Remaining', '0');
+          res.setHeader('X-RateLimit-Reset', String(Math.ceil((now + config.ttlSeconds * 1000) / 1000)));
+          res.setHeader('Retry-After', String(retryAfterSec));
+        }
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            message: 'Too many requests. Please try again later.',
+            retryAfterSeconds: retryAfterSec,
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+
+      if (res && typeof res.once === 'function') {
+        res.once('finish', () => {
+          if (res.statusCode === 401 || res.statusCode === 403) {
+            this.store.increment(key, config.ttlSeconds * 1000, Date.now());
+          }
+        });
+      }
+      return true;
+    }
+
     const entry = this.store.increment(key, config.ttlSeconds * 1000, now);
 
     if (entry.count > config.limit) {
@@ -464,9 +536,9 @@ export class RateLimitGuard implements CanActivate {
     const hops = parseTrustedProxyHops(process.env.TRUST_PROXY);
     if (hops > 0) {
       const trustedProxies = parseTrustedProxyIps(process.env.TRUSTED_PROXY_IPS);
-      // If TRUSTED_PROXY_IPS is configured, only trust X-Forwarded-For when the
-      // direct TCP peer (socket.remoteAddress) is an explicitly trusted proxy.
-      if (trustedProxies && !trustedProxies.has(directIp)) {
+      // Fail closed: require TRUSTED_PROXY_IPS to be explicitly configured and match
+      // the direct TCP peer (socket.remoteAddress) before trusting X-Forwarded-For.
+      if (!trustedProxies || !trustedProxies.has(directIp)) {
         return directIp;
       }
 
