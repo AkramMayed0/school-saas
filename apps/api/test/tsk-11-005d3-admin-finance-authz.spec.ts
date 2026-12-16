@@ -184,6 +184,14 @@ test('Metadata check: all TSK-11-005D-3 routes enforce @RequirePermission withou
 before(async () => {
   await prisma.$connect();
 
+  for (const key of [ModuleKey.FINANCE, ModuleKey.TRANSPORT]) {
+    await prisma.moduleDefinition.upsert({
+      where: { key },
+      update: {},
+      create: { key, nameAr: key, nameEn: key, monthlyPrice: 0 },
+    });
+  }
+
   const passwordHash = await bcrypt.hash('TestPass123!', 4);
   const tag = `005d3-${Date.now()}`;
 
