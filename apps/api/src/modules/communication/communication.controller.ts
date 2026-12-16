@@ -13,7 +13,7 @@ import {
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
-import { Roles } from '../../core/decorators/roles.decorator';
+import { RequirePermission, Roles } from '../../core/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
 import { RateLimit, RateLimitGuard } from '../../core/guards/rate-limit.guard';
@@ -29,18 +29,12 @@ import {
 
 @UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard, RateLimitGuard)
 @RequireModule(ModuleKey.COMMUNICATION)
-@Roles(
-  SchoolRole.SCHOOL_ADMIN,
-  SchoolRole.VICE_PRINCIPAL,
-  SchoolRole.SUPERVISOR,
-  SchoolRole.TEACHER,
-  SchoolRole.PARENT,
-  SchoolRole.STUDENT,
-)
 @Controller('communication')
 export class CommunicationController {
   constructor(private readonly communicationService: CommunicationService) {}
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Get('contacts')
   listContacts(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -53,6 +47,8 @@ export class CommunicationController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Get('conversations')
   listConversations(
     @Req() req: { schoolId: string },
@@ -62,6 +58,8 @@ export class CommunicationController {
   }
 
   @RateLimit(30, 60, 'MESSAGING_WRITE')
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Post('conversations')
   startConversation(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -76,6 +74,8 @@ export class CommunicationController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Get('conversations/:conversationId/messages')
   getMessages(
     @Req() req: { schoolId: string },
@@ -90,6 +90,8 @@ export class CommunicationController {
   }
 
   @RateLimit(30, 60, 'MESSAGING_WRITE')
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Post('conversations/:conversationId/messages')
   sendMessage(
     @Req() req: { schoolId: string },
@@ -106,6 +108,8 @@ export class CommunicationController {
   }
 
   @RateLimit(30, 60, 'MESSAGING_WRITE')
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Patch('messages/:messageId')
   updateMessage(
     @Req() req: { schoolId: string },
@@ -122,6 +126,8 @@ export class CommunicationController {
   }
 
   @RateLimit(20, 60, 'MESSAGING_WRITE')
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Delete('messages/:messageId')
   deleteMessage(
     @Req() req: { schoolId: string },
@@ -136,6 +142,8 @@ export class CommunicationController {
   }
 
   @RateLimit(20, 60, 'MESSAGING_WRITE')
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Delete('conversations/:conversationId')
   deleteConversation(
     @Req() req: { schoolId: string },
@@ -172,17 +180,23 @@ export class CommunicationController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Get('notifications')
   listNotifications(@CurrentUser() user: AuthUserPayload) {
     return this.communicationService.listNotifications(user.userId);
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Patch('notifications/:id/read')
   markRead(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
     return this.communicationService.markNotificationRead(user.userId, id);
   }
 
   @RateLimit(20, 60, 'SENSITIVE_WRITE')
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('communication.use')
   @Post('device-tokens')
   registerDeviceToken(
     @CurrentUser() user: AuthUserPayload,

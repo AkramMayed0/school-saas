@@ -11,7 +11,7 @@ import {
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
-import { Roles } from '../../core/decorators/roles.decorator';
+import { RequirePermission, Roles } from '../../core/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -23,24 +23,11 @@ import {
 
 @UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.ATTENDANCE)
-@Roles(
-  SchoolRole.SCHOOL_ADMIN,
-  SchoolRole.VICE_PRINCIPAL,
-  SchoolRole.SUPERVISOR,
-  SchoolRole.TEACHER,
-  SchoolRole.PARENT,
-  SchoolRole.STUDENT,
-)
 @Controller('attendance')
 export class AttendanceController {
   constructor(private readonly attendanceService: AttendanceService) {}
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('attendance.record')
   @Post('record')
   recordAttendance(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -55,12 +42,7 @@ export class AttendanceController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('attendance.view')
   @Get('classroom/:classroomId')
   getClassroomAttendance(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -77,6 +59,8 @@ export class AttendanceController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('attendance.view')
   @Get('student/:studentProfileId')
   getStudentAttendance(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -91,12 +75,7 @@ export class AttendanceController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('attendance.behavior')
   @Post('behavior')
   createBehaviorNote(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
