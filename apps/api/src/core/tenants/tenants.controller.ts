@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import type { Request } from 'express';
+import { AuthUserPayload, CurrentUser } from '../decorators/current-user.decorator';
 import { SuperAdminOnly } from '../decorators/roles.decorator';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
@@ -7,6 +9,7 @@ import {
   CreateSchoolDto,
   ToggleSchoolModuleDto,
   UpdateMinistryUserDto,
+  UpdateSchoolStatusDto,
 } from './dto/tenants.dto';
 import { TenantsService } from './tenants.service';
 
@@ -39,6 +42,21 @@ export class TenantsController {
     @Body() dto: ToggleSchoolModuleDto,
   ) {
     return this.tenantsService.toggleSchoolModule(schoolId, dto);
+  }
+
+  @SuperAdminOnly()
+  @Patch('schools/:schoolId/status')
+  updateSchoolStatus(
+    @Param('schoolId') schoolId: string,
+    @Body() dto: UpdateSchoolStatusDto,
+    @CurrentUser() user: AuthUserPayload,
+    @Req() req: Request,
+  ) {
+    return this.tenantsService.updateSchoolStatus(schoolId, dto.isActive, {
+      actorUserId: user.userId,
+      ipAddress: req.ip ?? null,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    });
   }
 
   @SuperAdminOnly()

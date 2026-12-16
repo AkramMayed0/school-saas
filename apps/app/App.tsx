@@ -28,8 +28,15 @@ import {
   appFetch,
   LinkedChild,
   Membership,
+  setActiveSessionToken,
+  setUnauthorizedHandler,
   UserContextResponse,
 } from './src/api';
+import {
+  setActiveSocketToken,
+  setSchoolDisabledHandler,
+  setSessionRevokedHandler,
+} from './src/socket';
 import { ThemeColors, ThemeProvider, useAppTheme } from './src/theme';
 import { AppIcon, AppIconName } from './src/components/AppIcon';
 import {
@@ -61,6 +68,7 @@ function AppContent() {
   const isWideWeb = Platform.OS === 'web' && width > 500;
   const [token, setToken] = useState<string | null>(null);
   const [session, setSession] = useState<UserContextResponse | null>(null);
+  const [authNotice, setAuthNotice] = useState('');
   const [error, setError] = useState('');
 
   const [activeMembership, setActiveMembership] = useState<Membership | null>(null);
@@ -158,14 +166,92 @@ function AppContent() {
     return () => sub.remove();
   }, [actionSheet, drawerOpen, inSubScreen, tab]);
 
+  const clearSessionState = useCallback((noticeMessage = '') => {
+    setDrawerOpen(false);
+    setDrawerMounted(false);
+    drawerAnim.setValue(0);
+    setInSubScreen(false);
+    setSeenPostsByGroup({});
+    setActiveSessionToken(null);
+    setActiveSocketToken(null);
+    setToken(null);
+    setSession(null);
+    setAuthNotice(noticeMessage);
+  }, [drawerAnim]);
+
+  const handleLogout = useCallback(async () => {
+    const activeToken = token;
+    clearSessionState('');
+    if (activeToken) {
+      // Best-effort server revocation: if the device is offline, local session
+      // state is cleared immediately while server-side token revocation only
+      // takes effect once /auth/logout reaches the API.
+      await appFetch('/auth/logout', { method: 'POST', token: activeToken }).catch(() => {});
+    }
+  }, [token, clearSessionState]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      clearSessionState('انتهت جلستك أو تم تسجيل خروجك. يرجى تسجيل الدخول مجدداً.');
+    });
+    setSessionRevokedHandler((reason) => {
+      clearSessionState(reason || 'تم إنهاء الجلسة، يرجى إعادة تسجيل الدخول');
+    });
+    setSchoolDisabledHandler((payload) => {
+      const disabledSchoolId = payload?.schoolId;
+      if (!disabledSchoolId) {
+        clearSessionState(payload?.message || 'تم تعطيل المدرسة الحالية.');
+        return;
+      }
+      setSession((prev) => {
+        if (!prev) return prev;
+        const remainingMemberships = prev.memberships.filter(
+          (m) => m.schoolId !== disabledSchoolId,
+        );
+        const remainingChildren = prev.children.filter(
+          (c) => c.school.id !== disabledSchoolId,
+        );
+        if (remainingMemberships.length === 0) {
+          setActiveSessionToken(null);
+          setActiveSocketToken(null);
+          setToken(null);
+          setAuthNotice(payload?.message || 'تم تعطيل المدرسة الحالية.');
+          return null;
+        }
+        const nextChild = remainingChildren[0] ?? null;
+        const nextMem = nextChild
+          ? remainingMemberships.find((m) => m.schoolId === nextChild.school.id) ||
+            remainingMemberships[0]
+          : remainingMemberships[0];
+        setActiveChild(nextChild);
+        setActiveMembership(nextMem);
+        return {
+          ...prev,
+          memberships: remainingMemberships,
+          children: remainingChildren,
+        };
+      });
+    });
+    return () => {
+      setUnauthorizedHandler(null);
+      setSessionRevokedHandler(null);
+      setSchoolDisabledHandler(null);
+    };
+  }, [clearSessionState]);
+
   function applySession(data: UserContextResponse, newToken?: string) {
+    setAuthNotice('');
     setDrawerOpen(false);
     setDrawerMounted(false);
     drawerAnim.setValue(0);
     setInSubScreen(false);
     setTab('groups');
     setSeenPostsByGroup({});
-    if (newToken) setToken(newToken);
+    if (newToken) {
+      setActiveSessionToken(newToken);
+      setActiveSocketToken(newToken);
+      setToken(newToken);
+    }
     setSession(data);
     if (data.children.length > 0) {
       const child = data.children[0];
@@ -313,7 +399,7 @@ function AppContent() {
   }
 
   if (!token || !session) {
-    return <LoginScreen onAuthenticated={applySession} />;
+    return <LoginScreen onAuthenticated={applySession} notice={authNotice} />;
   }
 
   const roles = activeMembership?.roles || [];
@@ -717,13 +803,7 @@ function AppContent() {
               <TouchableOpacity
                 style={styles.drawerLogoutBtn}
                 onPress={() => {
-                  setDrawerOpen(false);
-                  setDrawerMounted(false);
-                  drawerAnim.setValue(0);
-                  setInSubScreen(false);
-                  setSeenPostsByGroup({});
-                  setToken(null);
-                  setSession(null);
+                  void handleLogout();
                 }}
               >
                 <Text style={styles.drawerLogoutText}>تسجيل الخروج</Text>

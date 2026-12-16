@@ -562,3 +562,114 @@ test('TestRunner: rejects missing, malformed and inconsistent structured summari
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Mobile appFetch and socket handlers ignore stale-token 401, session_revoked, and school_disabled events', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const ts = await import('typescript');
+  const { EventEmitter } = await import('node:events');
+
+  const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
+  const loadTsModule = (relPath: string, mocks: Record<string, unknown>) => {
+    const fullPath = path.join(repoRoot, relPath);
+    const source = fs.readFileSync(fullPath, 'utf8');
+    const js = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    }).outputText;
+    const mod = { exports: {} as Record<string, any> };
+    const localRequire = (id: string) => {
+      if (id in mocks) return mocks[id];
+      return require(id);
+    };
+    const fn = new Function('exports', 'require', 'module', js);
+    fn(mod.exports, localRequire, mod);
+    return mod.exports;
+  };
+
+  const apiMod = loadTsModule('apps/app/src/api.ts', {
+    'react-native': { NativeModules: {}, Platform: { OS: 'web' } },
+  });
+
+  let unauthorizedCalls = 0;
+  apiMod.setUnauthorizedHandler(() => {
+    unauthorizedCalls += 1;
+  });
+  apiMod.setActiveSessionToken('token-1');
+
+  let releaseStaleFetch!: () => void;
+  const staleGate = new Promise<void>((r) => {
+    releaseStaleFetch = r;
+  });
+  const origFetch = global.fetch;
+  global.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const auth = (init?.headers as Record<string, string>)?.Authorization;
+    if (auth === 'Bearer token-1') {
+      await staleGate;
+    }
+    return {
+      ok: false,
+      status: 401,
+      json: async () => ({ message: 'Unauthorized' }),
+    } as Response;
+  }) as typeof fetch;
+
+  try {
+    // Start in-flight request with token-1, then user re-logs in with token-2
+    const staleReq = apiMod.appFetch('/auth/me', { token: 'token-1' });
+    apiMod.setActiveSessionToken('token-2');
+    releaseStaleFetch();
+    await assert.rejects(() => staleReq, /Unauthorized/);
+    assert.equal(unauthorizedCalls, 0, 'Stale 401 from token-1 must not log out token-2');
+
+    // Active session token-2 receiving 401 DOES trigger unauthorizedHandler
+    await assert.rejects(() => apiMod.appFetch('/auth/me', { token: 'token-2' }), /Unauthorized/);
+    assert.equal(unauthorizedCalls, 1);
+  } finally {
+    global.fetch = origFetch;
+  }
+
+  // Now test apps/app/src/socket.ts token-bound session_revoked and school_disabled
+  const createdSockets: Array<InstanceType<typeof EventEmitter> & { disconnect: () => void }> = [];
+  const socketMod = loadTsModule('apps/app/src/socket.ts', {
+    './api': apiMod,
+    'socket.io-client': {
+      io: () => {
+        const sock = Object.assign(new EventEmitter(), {
+          disconnected: false,
+          disconnect() {
+            this.disconnected = true;
+          },
+        });
+        createdSockets.push(sock);
+        return sock;
+      },
+    },
+  });
+
+  let revokedCount = 0;
+  let disabledSchoolIds: string[] = [];
+  socketMod.setSessionRevokedHandler(() => {
+    revokedCount += 1;
+  });
+  socketMod.setSchoolDisabledHandler((p?: { schoolId?: string }) => {
+    if (p?.schoolId) disabledSchoolIds.push(p.schoolId);
+  });
+
+  socketMod.setActiveSocketToken('token-1');
+  socketMod.createCommunicationSocket('token-1', 'school-A');
+  // Re-login with token-2 on school-B
+  socketMod.setActiveSocketToken('token-2');
+  socketMod.createCommunicationSocket('token-2', 'school-B');
+
+  // Late events arriving on stale token-1 socket must be ignored
+  createdSockets[0].emit('session_revoked', { message: 'old' });
+  createdSockets[0].emit('school_disabled', { schoolId: 'school-A' });
+  assert.equal(revokedCount, 0);
+  assert.deepEqual(disabledSchoolIds, []);
+
+  // school_disabled for school-A on a school-B socket is ignored, while matching school-B is handled
+  createdSockets[1].emit('school_disabled', { schoolId: 'school-A' });
+  assert.deepEqual(disabledSchoolIds, []);
+  createdSockets[1].emit('school_disabled', { schoolId: 'school-B' });
+  assert.deepEqual(disabledSchoolIds, ['school-B']);
+});

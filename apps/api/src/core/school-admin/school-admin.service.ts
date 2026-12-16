@@ -33,6 +33,10 @@ import {
   revokeUserSessionsTx,
 } from '../auth/session-revocation';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import {
+  findMatchingStudentIdsByArabicSearch,
+  searchStudentIdsPaginated,
+} from '../common/arabic-search.util';
 import { serializeCsv } from '../common/csv.util';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -1553,7 +1557,7 @@ export class SchoolAdminService {
       return { schoolId, id: '__forbidden_none__' };
     }
 
-    const filteredIds = query?.filters?.length
+    let filteredIds = query?.filters?.length
       ? await this.customFieldsService.filterStudentIdsByCustomFields(
           schoolId,
           schoolRoles,
@@ -1564,6 +1568,21 @@ export class SchoolAdminService {
       : null;
 
     const search = query?.search?.trim();
+    let searchIds: string[] | null = null;
+    if (search) {
+      searchIds = await findMatchingStudentIdsByArabicSearch(
+        this.prisma,
+        schoolId,
+        search,
+      );
+      if (filteredIds !== null) {
+        const searchSet = new Set(searchIds);
+        filteredIds = filteredIds.filter((id) => searchSet.has(id));
+      } else {
+        filteredIds = searchIds;
+      }
+    }
+
     return {
       schoolId,
       ...(scopedRoomIds !== null
@@ -1578,15 +1597,6 @@ export class SchoolAdminService {
             ...(query?.status ? { status: query.status } : {}),
           }),
       ...(filteredIds !== null ? { id: { in: filteredIds } } : {}),
-      ...(search
-        ? {
-            OR: [
-              { academicCode: { contains: search, mode: 'insensitive' } },
-              { user: { fullName: { contains: search, mode: 'insensitive' } } },
-              { user: { username: { contains: search, mode: 'insensitive' } } },
-            ],
-          }
-        : {}),
     };
   }
 
@@ -1604,17 +1614,66 @@ export class SchoolAdminService {
       paginated?: boolean;
     },
   ) {
-    const where = await this.buildStudentWhereClause(
-      schoolId,
-      userId,
-      schoolRoles,
-      query,
-    );
     const take = Math.min(Math.max(query?.limit ?? 500, 1), 500);
     const page = Math.max(query?.page ?? 1, 1);
     const skip = query?.paginated ? (page - 1) * take : 0;
 
-    const [students, customFieldDefs, total] = await Promise.all([
+    const search = query?.search?.trim();
+    let where: Prisma.StudentProfileWhereInput;
+    let totalOverride: number | null = null;
+    let skipInPrisma = skip;
+    let takeInPrisma = take;
+
+    if (search) {
+      const scopedRoomIds = userId
+        ? await this.accessScope.getStaffScopedClassroomIds(
+            schoolId,
+            userId,
+            schoolRoles,
+          )
+        : null;
+      if (
+        query?.classroomId &&
+        scopedRoomIds !== null &&
+        !scopedRoomIds.includes(query.classroomId)
+      ) {
+        where = { schoolId, id: '__forbidden_none__' };
+        totalOverride = 0;
+      } else {
+        const customFieldFilteredIds = query?.filters?.length
+          ? await this.customFieldsService.filterStudentIdsByCustomFields(
+              schoolId,
+              schoolRoles,
+              query.filters,
+              query.classroomId ? [query.classroomId] : scopedRoomIds,
+              scopedRoomIds !== null ? StudentStatus.ACTIVE : query.status,
+            )
+          : null;
+        const pageResult = await searchStudentIdsPaginated(this.prisma, {
+          schoolId,
+          rawQuery: search,
+          classroomIds: query?.classroomId ? [query.classroomId] : scopedRoomIds,
+          status: scopedRoomIds !== null ? StudentStatus.ACTIVE : (query?.status ?? null),
+          allowedIds: customFieldFilteredIds,
+          orderBy: 'academicCode_asc',
+          skip,
+          take,
+        });
+        where = { schoolId, id: { in: pageResult.ids } };
+        totalOverride = pageResult.total;
+        skipInPrisma = 0;
+        takeInPrisma = Math.max(pageResult.ids.length, 1);
+      }
+    } else {
+      where = await this.buildStudentWhereClause(
+        schoolId,
+        userId,
+        schoolRoles,
+        query,
+      );
+    }
+
+    const [students, customFieldDefs, countedTotal] = await Promise.all([
       this.prisma.studentProfile.findMany({
         where,
         include: {
@@ -1633,16 +1692,21 @@ export class SchoolAdminService {
             },
           },
         },
-        orderBy: { academicCode: 'asc' },
-        take,
-        skip,
+        orderBy: [{ academicCode: 'asc' }, { id: 'asc' }],
+        take: takeInPrisma,
+        skip: skipInPrisma,
       }),
       this.prisma.customFieldDefinition.findMany({
         where: { schoolId, entityType: CustomFieldEntity.STUDENT, isActive: true },
         select: { key: true, visibility: true },
       }),
-      query?.paginated ? this.prisma.studentProfile.count({ where }) : Promise.resolve(0),
+      totalOverride !== null
+        ? Promise.resolve(totalOverride)
+        : query?.paginated
+          ? this.prisma.studentProfile.count({ where })
+          : Promise.resolve(0),
     ]);
+    const total = countedTotal;
 
     const mapped = students.map((s) => {
       const { initialPassword: _omitInitialPassword, ...safeStudent } = s;
@@ -2230,6 +2294,8 @@ export class SchoolAdminService {
         data: { initialPassword: null },
       });
     });
+
+    notifyUsersRevoked([profile.userId]);
 
     if (actorUserId) {
       await this.auditLog.log({
