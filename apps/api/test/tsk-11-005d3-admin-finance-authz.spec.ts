@@ -571,7 +571,9 @@ test('AC-005D3-03 (Resource Scope & Tenant Isolation): Unlinked child and cross-
     http('PATCH', `/api/transport/buses/${fx.busA1Id}`, fx.adminBToken, fx.schoolBId, {
       routeName: 'Hacked Route',
     }),
-    http('DELETE', `/api/school-admin/subjects/${fx.subjectA1Id}`, fx.adminBToken, fx.schoolBId),
+    http('PATCH', `/api/school-admin/classrooms/${fx.classroomA1Id}`, fx.adminBToken, fx.schoolBId, {
+      name: 'Hacked Class',
+    }),
   ];
 
   const results = await Promise.all(crossSchool);
@@ -581,6 +583,11 @@ test('AC-005D3-03 (Resource Scope & Tenant Isolation): Unlinked child and cross-
       `Expected 403 or 404 for cross-school access, got ${res.status}`,
     );
   }
+
+  // deleteMany-based deleteSubject returns 200 but must delete 0 rows across schools
+  await http('DELETE', `/api/school-admin/subjects/${fx.subjectA1Id}`, fx.adminBToken, fx.schoolBId);
+  const subjectAfter = await prisma.subject.findUnique({ where: { id: fx.subjectA1Id } });
+  assert.ok(subjectAfter, 'Cross-school DELETE /subjects must not delete School A subject');
 
   const busAfter = await prisma.bus.findUnique({ where: { id: fx.busA1Id } });
   assert.equal(busAfter?.routeName, 'North Route', 'Cross-school PATCH must not mutate Bus');
