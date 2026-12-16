@@ -13,3 +13,11 @@ export const SuperAdminOnly = () => SetMetadata(SUPER_ADMIN_KEY, true);
 
 export const MINISTRY_KEY = 'ministry_only';
 export const MinistryOnly = () => SetMetadata(MINISTRY_KEY, true);
+
+/**
+ * Explicit access policy for routes protected by RolesGuard that legitimately
+ * require an authenticated user without a school-scoped role or platform admin role
+ * (e.g., GET /api/tenants/modules).
+ */
+export const AUTHENTICATED_ONLY_KEY = 'authenticated_only';
+export const AuthenticatedOnly = () => SetMetadata(AUTHENTICATED_ONLY_KEY, true);

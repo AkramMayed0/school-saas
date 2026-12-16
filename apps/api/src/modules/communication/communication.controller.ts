@@ -23,10 +23,11 @@ import {
   RegisterDeviceTokenDto,
   SendMessageDto,
   StartConversationDto,
+  UpdateMessageDto,
   UpdateTeacherChatSettingsDto,
 } from './dto/communication.dto';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard, RateLimitGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard, RateLimitGuard)
 @RequireModule(ModuleKey.COMMUNICATION)
 @Roles(
   SchoolRole.SCHOOL_ADMIN,
@@ -110,7 +111,7 @@ export class CommunicationController {
     @Req() req: { schoolId: string },
     @CurrentUser() user: AuthUserPayload,
     @Param('messageId') messageId: string,
-    @Body() dto: { content: string },
+    @Body() dto: UpdateMessageDto,
   ) {
     return this.communicationService.updateMessage(
       req.schoolId,

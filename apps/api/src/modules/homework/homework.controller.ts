@@ -17,7 +17,7 @@ import {
 } from './dto/homework.dto';
 import { HomeworkService } from './homework.service';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.HOMEWORK)
 @Roles(
   SchoolRole.SCHOOL_ADMIN,

@@ -21,7 +21,7 @@ import {
   RecordAttendanceDto,
 } from './dto/attendance.dto';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.ATTENDANCE)
 @Roles(
   SchoolRole.SCHOOL_ADMIN,

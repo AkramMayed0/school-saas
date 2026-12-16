@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
@@ -5,6 +6,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  ValidateIf,
 } from 'class-validator';
 import { GroupType } from '@prisma/client';
 
@@ -69,6 +71,30 @@ export class UpdatePostSettingsDto {
 }
 
 export class CreatePostCommentDto {
+  @IsString()
+  @IsNotEmpty()
+  content!: string;
+}
+
+export class UpdateGroupMemberPostPermissionDto {
+  @IsBoolean()
+  canPost!: boolean;
+}
+
+export class UpdateGroupDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  name?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  description?: string;
+}
+
+export class UpdateGroupPostDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
   content!: string;

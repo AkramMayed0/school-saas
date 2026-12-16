@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsArray,
   IsEnum,
@@ -17,6 +18,13 @@ export class StartConversationDto {
 }
 
 export class SendMessageDto {
+  @IsString()
+  @IsNotEmpty()
+  content!: string;
+}
+
+export class UpdateMessageDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
   content!: string;
