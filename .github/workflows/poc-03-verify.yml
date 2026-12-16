@@ -12,6 +12,7 @@ jobs:
   poc-03-verify:
     if: github.head_ref == 'poc/tsk-11-006-blocking-pocs'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     services:
       postgres:

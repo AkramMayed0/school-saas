@@ -47,8 +47,9 @@ function spawnApiNode(port: number, name: string, dbUrl = DATABASE_URL): ChildPr
   const nodeScript = path.resolve(__dirname, 'poc-03-api-node.ts');
   const tsconfig = path.resolve(__dirname, 'tsconfig.json');
   const apiDir = path.resolve(__dirname, '../../apps/api');
+  const tsxBin = path.resolve(apiDir, 'node_modules/.bin/tsx');
 
-  return spawn('pnpm', ['exec', 'tsx', '--tsconfig', tsconfig, nodeScript], {
+  const child = spawn(tsxBin, ['--tsconfig', tsconfig, nodeScript], {
     cwd: apiDir,
     env: {
       ...process.env,
@@ -61,6 +62,10 @@ function spawnApiNode(port: number, name: string, dbUrl = DATABASE_URL): ChildPr
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  child.stderr?.on('data', (chunk) => {
+    process.stderr.write(`[${name}] ${chunk}`);
+  });
+  return child;
 }
 
 async function reqJson(method: string, port: number, reqPath: string, userId: string) {
@@ -299,9 +304,9 @@ export async function runPoc03(): Promise<Poc03Result> {
       hypothesisPassed,
     };
   } finally {
-    procA?.kill('SIGTERM');
-    procB?.kill('SIGTERM');
-    procDbOutage?.kill('SIGTERM');
+    procA?.kill('SIGKILL');
+    procB?.kill('SIGKILL');
+    procDbOutage?.kill('SIGKILL');
     redisProc?.kill('SIGKILL');
     fs.rmSync(redisTmpDir, { recursive: true, force: true });
 
