@@ -94,3 +94,8 @@ export class UpdateMinistryUserDto {
   @IsOptional()
   permissions?: Partial<MinistryPermissions>;
 }
+
+export class UpdateSchoolStatusDto {
+  @IsBoolean()
+  isActive!: boolean;
+}
