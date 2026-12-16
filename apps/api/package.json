@@ -11,6 +11,7 @@
     "test": "pnpm test:build && node scripts/run-tests.mjs all",
     "test:unit": "pnpm test:build && node scripts/run-tests.mjs unit",
     "test:e2e": "pnpm test:build && node scripts/run-tests.mjs e2e",
+    "validate:manifests": "pnpm --filter @school-saas/shared build && tsx src/core/extensibility/validate-manifests.ts",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate:dev": "prisma migrate dev",

@@ -1,10 +1,10 @@
 # 23 — سجلات القرارات المعمارية (`Architecture Decision Records — ADRs`)
 
-> **تنبيه إلزامي:** جميع القرارات أدناه بحالة **`Proposed`** (مقترحة للمراجعة)؛ **ولا يُعد أي منها `Accepted` دون موافقة صريحة من صاحب المشروع**.
+> **تنبيه إلزامي:** جميع القرارات أدناه بحالة **`Proposed`** (مقترحة للمراجعة) باستثناء `ADR-11-01` المعتمد من صاحب المشروع بتاريخ `2026-12-16` ضمن نطاق `#35` (`TSK-11-007`)؛ **ولا يُعد أي قرار آخر `Accepted` دون موافقة صريحة من صاحب المشروع**.
 
 | ADR ID | القرار المقترح (`Proposed Decision`) | الارتباط بـ `DEC-11` | البدائل المدروسة | المبرر والمقايضات (`Rationale & Trade-offs`) | المخاطر والتحقق المطلوب | الحالة |
 | :--- | :--- | :---: | :--- | :--- | :--- | :---: |
-| `ADR-11-01` | اعتماد `Modular Monolith` + `Explicit Central Manifest Registration` | `DEC-11-01` | `Runtime Plugins`, `Runtime Discovery` | أبسط وأعلى `Type Safety` في `NestJS/TS`؛ يتطلب سطر تسجيل مركزي عند إضافة قطاع | `PoC #1`: فحص `DAG` وسرعة الإقلاع | `Proposed` |
+| `ADR-11-01` | اعتماد `Modular Monolith` + `Explicit Central Manifest Registration` | `DEC-11-01` | `Runtime Plugins`, `Runtime Discovery` | أبسط وأعلى `Type Safety` في `NestJS/TS`؛ يتطلب سطر تسجيل مركزي عند إضافة قطاع | `PoC #1`: فحص `DAG` وسرعة الإقلاع (معتمد عبر `#35`) | `Accepted (2026-12-16)` |
 | `ADR-11-02` | استخدام `Hybrid Registration` (`VARCHAR` + `EntityRegistry`) لتسجيل الكيانات | `DEC-11-07` | `Central Enum`, `EAV` | يلغي تعديل `Enum` المركزي عند إضافة كيان مع إبقاء `Type Safety` | `PoC #4`: توافق `Prisma` والترحيل | `Proposed` |
 | `ADR-11-03` | الإبقاء على `Hybrid Core + JSON Dynamic Fields` وتوسيعه | `DEC-11-02` | `EAV`, `Dynamic DDL` | يتجنب أقفال `MySQL DDL` وتعقيد `EAV`؛ الفلترة المعقدة محدودة دون فهارس | قياس أداء البحث عند التوسع | `Proposed` |
 | `ADR-11-04` | تخزين الإعدادات كصفوف ذرية `Typed` مع تفكيك المفاتيح المجمعة | `DEC-11-05` | كائن JSON واحد بالمدرسة | يمكّن الوراثة والتجاوز والتدقيق على مستوى المفتاح الفردي (`Per-Setting`) | `PoC #6`: سلامة `Backfill` و`Shadow Reads` | `Proposed` |

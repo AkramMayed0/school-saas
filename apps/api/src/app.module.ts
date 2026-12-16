@@ -6,6 +6,7 @@ import { AuthModule } from './core/auth/auth.module';
 import { CustomFieldsModule } from './core/custom-fields/custom-fields.module';
 import { RateLimitModule } from './core/guards/rate-limit.module';
 import { CustomRolesModule } from './core/roles/custom-roles.module';
+import { SectorRegistryModule } from './core/extensibility/sector-registry.module';
 import { MinistryModule } from './core/ministry/ministry.module';
 import { SchoolAdminModule } from './core/school-admin/school-admin.module';
 import { TenantsModule } from './core/tenants/tenants.module';
@@ -21,6 +22,7 @@ import { PrismaModule } from './prisma/prisma.module';
   imports: [
     EventEmitterModule.forRoot(),
     PrismaModule,
+    SectorRegistryModule,
     RateLimitModule,
     AccessScopeModule,
     AuditLogModule,
