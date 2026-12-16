@@ -13,7 +13,7 @@ import {
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
-import { Roles } from '../../core/decorators/roles.decorator';
+import { RequirePermission, Roles } from '../../core/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -31,18 +31,12 @@ import { GroupsService } from './groups.service';
 
 @UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.GROUPS)
-@Roles(
-  SchoolRole.SCHOOL_ADMIN,
-  SchoolRole.VICE_PRINCIPAL,
-  SchoolRole.SUPERVISOR,
-  SchoolRole.TEACHER,
-  SchoolRole.PARENT,
-  SchoolRole.STUDENT,
-)
 @Controller('groups')
 export class GroupsController {
   constructor(private readonly groupsService: GroupsService) {}
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('groups.view')
   @Get()
   listGroups(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -57,12 +51,7 @@ export class GroupsController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('groups.manage')
   @Post()
   createGroup(
     @Req() req: { schoolId: string },
@@ -72,12 +61,7 @@ export class GroupsController {
     return this.groupsService.createGroup(req.schoolId, user.userId, dto);
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('groups.manage')
   @Post(':groupId/members')
   addMembers(
     @Req() req: { schoolId: string },
@@ -87,6 +71,8 @@ export class GroupsController {
     return this.groupsService.addMembers(req.schoolId, groupId, dto);
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('groups.view')
   @Get(':groupId/members')
   listMembers(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -101,6 +87,8 @@ export class GroupsController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('groups.view')
   @Post(':groupId/read')
   markGroupRead(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -115,8 +103,8 @@ export class GroupsController {
     );
   }
 
+  @RequirePermission('groups.manage')
   @Patch(':groupId/members/:userId')
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
   updateMemberPermission(
     @Req() req: { schoolId: string },
     @Param('groupId') groupId: string,
@@ -131,8 +119,8 @@ export class GroupsController {
     );
   }
 
+  @RequirePermission('groups.manage')
   @Delete(':groupId/members/:userId')
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
   removeMember(
     @Req() req: { schoolId: string },
     @Param('groupId') groupId: string,
@@ -141,6 +129,8 @@ export class GroupsController {
     return this.groupsService.removeMember(req.schoolId, groupId, userId);
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('groups.view')
   @Get(':groupId/posts')
   getPosts(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -155,12 +145,7 @@ export class GroupsController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('groups.post', 'groups.manage')
   @Post(':groupId/posts')
   createPost(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -177,8 +162,8 @@ export class GroupsController {
     );
   }
 
+  @RequirePermission('groups.manage')
   @Patch(':groupId')
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
   updateGroup(
     @Req() req: { schoolId: string },
     @Param('groupId') groupId: string,
@@ -187,12 +172,13 @@ export class GroupsController {
     return this.groupsService.updateGroup(req.schoolId, groupId, dto);
   }
 
+  @RequirePermission('groups.manage')
   @Delete(':groupId')
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   deleteGroup(@Req() req: { schoolId: string }, @Param('groupId') groupId: string) {
     return this.groupsService.deleteGroup(req.schoolId, groupId);
   }
 
+  @RequirePermission('groups.post', 'groups.manage')
   @Patch('posts/:postId/settings')
   updatePostSettings(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -209,6 +195,7 @@ export class GroupsController {
     );
   }
 
+  @RequirePermission('groups.post', 'groups.manage')
   @Patch('posts/:postId')
   updatePost(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -225,6 +212,7 @@ export class GroupsController {
     );
   }
 
+  @RequirePermission('groups.post', 'groups.manage')
   @Delete('posts/:postId')
   deletePost(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -239,6 +227,8 @@ export class GroupsController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('groups.view')
   @Get('posts/:postId/comments')
   listComments(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -253,6 +243,8 @@ export class GroupsController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('groups.post', 'groups.manage')
   @Post('posts/:postId/comments')
   addComment(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -269,6 +261,8 @@ export class GroupsController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('groups.post', 'groups.manage')
   @Patch('comments/:commentId')
   updateComment(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -285,6 +279,8 @@ export class GroupsController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('groups.post', 'groups.manage')
   @Delete('comments/:commentId')
   deleteComment(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },

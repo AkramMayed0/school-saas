@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards 
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
-import { Roles } from '../../core/decorators/roles.decorator';
+import { RequirePermission, Roles } from '../../core/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -19,18 +19,12 @@ import { HomeworkService } from './homework.service';
 
 @UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.HOMEWORK)
-@Roles(
-  SchoolRole.SCHOOL_ADMIN,
-  SchoolRole.VICE_PRINCIPAL,
-  SchoolRole.SUPERVISOR,
-  SchoolRole.TEACHER,
-  SchoolRole.PARENT,
-  SchoolRole.STUDENT,
-)
 @Controller('homework')
 export class HomeworkController {
   constructor(private readonly homeworkService: HomeworkService) {}
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('grades.view')
   @Get('grading-config')
   getGradingConfig(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -43,7 +37,7 @@ export class HomeworkController {
     );
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('grades.config')
   @Put('grading-config')
   updateGradingConfig(
     @Req() req: { schoolId: string; ip?: string; headers?: Record<string, string> },
@@ -57,12 +51,7 @@ export class HomeworkController {
     });
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('homework.manage')
   @Post()
   createHomework(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -77,6 +66,8 @@ export class HomeworkController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('homework.view')
   @Get('classroom/:classroomId')
   listClassroomHomework(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -91,12 +82,7 @@ export class HomeworkController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('homework.manage')
   @Patch(':homeworkId')
   updateHomework(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -113,12 +99,7 @@ export class HomeworkController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('homework.manage')
   @Delete(':homeworkId')
   deleteHomework(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -149,12 +130,7 @@ export class HomeworkController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('homework.manage')
   @Patch('submissions/:submissionId/grade')
   gradeSubmission(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -171,12 +147,7 @@ export class HomeworkController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('grades.manage')
   @Post('grades')
   createExamGrade(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -191,6 +162,8 @@ export class HomeworkController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('grades.view')
   @Get('grades/student/:studentProfileId/summary')
   getStudentGradesSummary(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -205,6 +178,8 @@ export class HomeworkController {
     );
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('grades.view')
   @Get('grades/student/:studentProfileId')
   getStudentGrades(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -219,12 +194,7 @@ export class HomeworkController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('grades.view')
   @Get('grades/classroom/:classroomId')
   getClassroomGrades(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -239,12 +209,7 @@ export class HomeworkController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('grades.manage')
   @Patch('grades/:gradeId')
   updateExamGrade(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -261,12 +226,7 @@ export class HomeworkController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('grades.manage')
   @Delete('grades/:gradeId')
   deleteExamGrade(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
