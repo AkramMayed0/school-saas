@@ -610,7 +610,7 @@ test('4. Server-side student CSV export: authorization, showInExport, formula es
   assert.equal(unpermittedTeacherExp.status, 403);
 
   // Grant scoped teacher-parent a CustomRole with students.view + students.export, then re-login
-  const exportRoleRes = await http('POST', '/api/custom-roles', fx.adminAToken, fx.schoolAId, {
+  const exportRoleRes = await http('POST', '/api/roles', fx.adminAToken, fx.schoolAId, {
     nameAr: 'تصدير الطلاب',
     nameEn: 'Student Exporter',
     permissions: ['students.view', 'students.export'],
