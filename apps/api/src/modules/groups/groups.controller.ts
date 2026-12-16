@@ -22,11 +22,14 @@ import {
   CreateGroupDto,
   CreateGroupPostDto,
   CreatePostCommentDto,
+  UpdateGroupDto,
+  UpdateGroupMemberPostPermissionDto,
+  UpdateGroupPostDto,
   UpdatePostSettingsDto,
 } from './dto/groups.dto';
 import { GroupsService } from './groups.service';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.GROUPS)
 @Roles(
   SchoolRole.SCHOOL_ADMIN,
@@ -118,13 +121,13 @@ export class GroupsController {
     @Req() req: { schoolId: string },
     @Param('groupId') groupId: string,
     @Param('userId') userId: string,
-    @Body() dto: { canPost: boolean },
+    @Body() dto: UpdateGroupMemberPostPermissionDto,
   ) {
     return this.groupsService.updateMemberPermission(
       req.schoolId,
       groupId,
       userId,
-      Boolean(dto.canPost),
+      dto.canPost,
     );
   }
 
@@ -179,7 +182,7 @@ export class GroupsController {
   updateGroup(
     @Req() req: { schoolId: string },
     @Param('groupId') groupId: string,
-    @Body() dto: { name?: string; description?: string },
+    @Body() dto: UpdateGroupDto,
   ) {
     return this.groupsService.updateGroup(req.schoolId, groupId, dto);
   }
@@ -211,7 +214,7 @@ export class GroupsController {
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
     @Param('postId') postId: string,
-    @Body() dto: { content: string },
+    @Body() dto: UpdateGroupPostDto,
   ) {
     return this.groupsService.updatePost(
       req.schoolId,

@@ -16,7 +16,7 @@ import {
 } from './dto/finance.dto';
 import { FinanceService } from './finance.service';
 
-@UseGuards(JwtAuthGuard, ModuleAccessGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.FINANCE)
 @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.PARENT)
 @Controller('finance')
