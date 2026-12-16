@@ -100,7 +100,8 @@ export class FinanceController {
     );
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Roles()
+  @RequirePermission('finance.invoices.manage')
   @Post('invoices/installments')
   createInstallments(
     @Req() req: { schoolId: string },
@@ -109,7 +110,8 @@ export class FinanceController {
     return this.financeService.createInstallments(req.schoolId, dto);
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @Roles()
+  @RequirePermission('finance.view')
   @Get('pledges')
   listPledges(
     @Req() req: { schoolId: string },
@@ -118,7 +120,8 @@ export class FinanceController {
     return this.financeService.listPledges(req.schoolId, studentProfileId);
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Roles()
+  @RequirePermission('finance.invoices.manage')
   @Post('pledges')
   createPledge(
     @Req() req: { schoolId: string },
@@ -127,7 +130,8 @@ export class FinanceController {
     return this.financeService.createPledge(req.schoolId, dto);
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Roles()
+  @RequirePermission('finance.payments.record')
   @Patch('pledges/:pledgeId/fulfill')
   fulfillPledge(
     @Req() req: { schoolId: string },
@@ -136,7 +140,8 @@ export class FinanceController {
     return this.financeService.fulfillPledge(req.schoolId, pledgeId);
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @Roles()
+  @RequirePermission('finance.view', 'finance.invoices.manage')
   @Post('pledges/check-alerts')
   checkDuePledgeAlerts(@Req() req: { schoolId: string }) {
     return this.financeService.checkDuePledgeAlerts(req.schoolId);

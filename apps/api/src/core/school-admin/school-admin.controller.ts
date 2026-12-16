@@ -73,12 +73,8 @@ export class SchoolAdminController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @Roles()
+  @RequirePermission('dashboard_layout.manage', 'overview.view')
   @Get('dashboard-layout')
   getDashboardLayout(
     @Req() req: { schoolId: string },
@@ -87,12 +83,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.getDashboardLayout(req.schoolId, user.userId);
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @Roles()
+  @RequirePermission('dashboard_layout.manage')
   @Put('dashboard-layout')
   saveDashboardLayout(
     @Req() req: { schoolId: string },
@@ -106,12 +98,8 @@ export class SchoolAdminController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @Roles()
+  @RequirePermission('dashboard_layout.manage')
   @Delete('dashboard-layout')
   resetDashboardLayout(
     @Req() req: { schoolId: string },
@@ -120,12 +108,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.resetDashboardLayout(req.schoolId, user.userId);
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @Roles()
+  @RequirePermission('overview.view')
   @Get('alerts')
   getSmartAlerts(
     @Req() req: { schoolId: string },
@@ -154,6 +138,8 @@ export class SchoolAdminController {
     });
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Post('academic-years')
   createAcademicYear(
     @Req() req: { schoolId: string },
@@ -162,6 +148,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.createAcademicYear(req.schoolId, dto);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Post('academic-years/:id/activate')
   activateAcademicYear(
     @Req() req: { schoolId: string },
@@ -170,6 +158,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.activateAcademicYear(req.schoolId, id);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Post('academic-years/rollover')
   rolloverAcademicYear(
     @Req() req: { schoolId: string },
@@ -178,6 +168,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.rolloverAcademicYear(req.schoolId, dto);
   }
 
+  @Roles()
+  @RequirePermission('academic.view', 'academic.manage')
   @Get('academic-years/:id/rollover-preview')
   previewRolloverByGrades(
     @Req() req: { schoolId: string },
@@ -186,6 +178,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.previewRolloverByGrades(req.schoolId, id);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Post('classrooms/auto-assign')
   autoAssignUnassignedStudents(
     @Req() req: { schoolId: string },
@@ -194,11 +188,15 @@ export class SchoolAdminController {
     return this.schoolAdminService.autoAssignUnassignedStudents(req.schoolId, dto);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Post('grades')
   createGrade(@Req() req: { schoolId: string }, @Body() dto: CreateGradeDto) {
     return this.schoolAdminService.createGrade(req.schoolId, dto);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Post('classrooms')
   createClassroom(
     @Req() req: { schoolId: string },
@@ -207,6 +205,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.createClassroom(req.schoolId, dto);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Patch('classrooms/:id')
   updateClassroom(
     @Req() req: { schoolId: string },
@@ -216,6 +216,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.updateClassroom(req.schoolId, id, dto);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Delete('classrooms/:id')
   deleteClassroom(@Req() req: { schoolId: string }, @Param('id') id: string) {
     return this.schoolAdminService.deleteClassroom(req.schoolId, id);
@@ -523,27 +525,29 @@ export class SchoolAdminController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @Roles()
+  @RequirePermission('academic.view', 'academic.manage')
   @Get('subjects')
   listSubjects(@Req() req: { schoolId: string }) {
     return this.schoolAdminService.listSubjects(req.schoolId);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Post('subjects')
   createSubject(@Req() req: { schoolId: string }, @Body() dto: CreateSubjectDto) {
     return this.schoolAdminService.createSubject(req.schoolId, dto);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage')
   @Delete('subjects/:id')
   deleteSubject(@Req() req: { schoolId: string }, @Param('id') id: string) {
     return this.schoolAdminService.deleteSubject(req.schoolId, id);
   }
 
+  @Roles()
+  @RequirePermission('academic.manage', 'timetable.manage')
   @Patch('classrooms/:id/periods')
   updateClassroomPeriods(
     @Req() req: { schoolId: string },
@@ -553,14 +557,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.updateClassroomPeriods(req.schoolId, id, dto);
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-    SchoolRole.PARENT,
-    SchoolRole.STUDENT,
-  )
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('timetable.view')
   @Get('timetable')
   listTimetable(
     @Req() req: { schoolId: string },
@@ -569,6 +567,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.listTimetable(req.schoolId, classroomId);
   }
 
+  @Roles()
+  @RequirePermission('timetable.manage')
   @Post('timetable')
   createTimetableSlot(
     @Req() req: { schoolId: string },
@@ -577,6 +577,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.createTimetableSlot(req.schoolId, dto);
   }
 
+  @Roles()
+  @RequirePermission('timetable.manage')
   @Patch('timetable/:id')
   updateTimetableSlot(
     @Req() req: { schoolId: string },
@@ -586,6 +588,8 @@ export class SchoolAdminController {
     return this.schoolAdminService.updateTimetableSlot(req.schoolId, id, dto);
   }
 
+  @Roles()
+  @RequirePermission('timetable.manage')
   @Post('timetable/swap')
   swapTimetableSlots(
     @Req() req: { schoolId: string },
@@ -594,17 +598,15 @@ export class SchoolAdminController {
     return this.schoolAdminService.swapTimetableSlots(req.schoolId, dto);
   }
 
+  @Roles()
+  @RequirePermission('timetable.manage')
   @Delete('timetable/:id')
   deleteTimetableSlot(@Req() req: { schoolId: string }, @Param('id') id: string) {
     return this.schoolAdminService.deleteTimetableSlot(req.schoolId, id);
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @Roles()
+  @RequirePermission('academic.view', 'timetable.view')
   @Get('teacher-assignments')
   listTeacherAssignments(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -617,7 +619,8 @@ export class SchoolAdminController {
     );
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @Roles()
+  @RequirePermission('academic.manage')
   @Post('teacher-assignments')
   createTeacherAssignment(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -632,7 +635,8 @@ export class SchoolAdminController {
     );
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @Roles()
+  @RequirePermission('academic.manage')
   @Delete('teacher-assignments/:id')
   deleteTeacherAssignment(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
