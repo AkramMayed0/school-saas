@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } fro
 import { ModuleKey, SchoolRole } from '@prisma/client';
 import { AuthUserPayload, CurrentUser } from '../../core/decorators/current-user.decorator';
 import { RequireModule } from '../../core/decorators/require-module.decorator';
-import { Roles } from '../../core/decorators/roles.decorator';
+import { RequirePermission, Roles } from '../../core/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { ModuleAccessGuard } from '../../core/guards/module-access.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -16,17 +16,12 @@ import { TransportService } from './transport.service';
 
 @UseGuards(JwtAuthGuard, RolesGuard, ModuleAccessGuard)
 @RequireModule(ModuleKey.TRANSPORT)
-@Roles(
-  SchoolRole.SCHOOL_ADMIN,
-  SchoolRole.VICE_PRINCIPAL,
-  SchoolRole.SUPERVISOR,
-  SchoolRole.PARENT,
-  SchoolRole.STUDENT,
-)
 @Controller('transport')
 export class TransportController {
   constructor(private readonly transportService: TransportService) {}
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('transport.view')
   @Get('buses')
   listBuses(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -39,13 +34,13 @@ export class TransportController {
     );
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('transport.manage')
   @Post('buses')
   createBus(@Req() req: { schoolId: string }, @Body() dto: CreateBusDto) {
     return this.transportService.createBus(req.schoolId, dto);
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('transport.manage')
   @Patch('buses/:busId')
   updateBus(
     @Req() req: { schoolId: string },
@@ -55,13 +50,13 @@ export class TransportController {
     return this.transportService.updateBus(req.schoolId, busId, dto);
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
+  @RequirePermission('transport.manage')
   @Delete('buses/:busId')
   deleteBus(@Req() req: { schoolId: string }, @Param('busId') busId: string) {
     return this.transportService.deleteBus(req.schoolId, busId);
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @RequirePermission('transport.manage')
   @Post('buses/:busId/assign')
   assignStudent(
     @Req() req: { schoolId: string },
@@ -71,7 +66,7 @@ export class TransportController {
     return this.transportService.assignStudent(req.schoolId, busId, dto);
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @RequirePermission('transport.manage')
   @Delete('buses/:busId/assign/:studentProfileId')
   unassignStudent(
     @Req() req: { schoolId: string },
@@ -85,7 +80,7 @@ export class TransportController {
     );
   }
 
-  @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL, SchoolRole.SUPERVISOR)
+  @RequirePermission('transport.events')
   @Post('buses/:busId/events')
   recordTripEvent(
     @Req() req: { schoolId: string },
@@ -95,6 +90,8 @@ export class TransportController {
     return this.transportService.recordTripEvent(req.schoolId, busId, dto);
   }
 
+  @Roles(SchoolRole.PARENT, SchoolRole.STUDENT)
+  @RequirePermission('transport.view')
   @Get('student/:studentProfileId/events')
   getStudentEvents(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
