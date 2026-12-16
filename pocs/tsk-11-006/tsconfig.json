@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "baseUrl": "../../apps/api",
+    "paths": {
+      "*": [
+        "../../apps/api/node_modules/*",
+        "../../node_modules/*"
+      ]
+    },
+    "typeRoots": [
+      "../../apps/api/node_modules/@types",
+      "../../node_modules/@types"
+    ],
+    "types": ["node"],
+    "strict": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true
+  }
+}
