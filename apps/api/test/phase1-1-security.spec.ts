@@ -617,7 +617,7 @@ test('4. Server-side student CSV export: authorization, showInExport, formula es
   });
   assert.equal(exportRoleRes.status, 201);
   const teacherUser = await prisma.user.findUnique({
-    where: { username: 'p11-tp' },
+    where: { username: 'p11_tp' },
     select: { id: true },
   });
   const teacherMembership = await prisma.schoolMembership.findUnique({
@@ -637,7 +637,7 @@ test('4. Server-side student CSV export: authorization, showInExport, formula es
     { customRoleIds: [exportRoleRes.body.id] },
   );
   assert.equal(grantExportRes.status, 200);
-  const permittedTeacherToken = await login('p11-tp', 'TestPass123!');
+  const permittedTeacherToken = await login('p11_tp', 'TestPass123!');
 
   // Scoped Teacher+Parent with students.export exports -> sees ONLY classA student, STAFF exportable field, NOT admin_export_id, NOT hidden_no_export
   const teacherExp = await http(
