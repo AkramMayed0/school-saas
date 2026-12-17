@@ -19,6 +19,7 @@ import { SectorRegistryModule } from '../src/core/extensibility/sector-registry.
 import { SectorRegistryService } from '../src/core/extensibility/sector-registry.service';
 import {
   isValidSemVer,
+  isValidSemVerRange,
   satisfiesSemVerRange,
 } from '../src/core/extensibility/semver.util';
 
@@ -76,7 +77,22 @@ test('AC-007-01: explicit SECTOR_MANIFESTS covers all ModuleKeys, real Groups->C
   const loadOrder = registry.getLoadOrder();
   const allManifests = registry.getAllManifests();
   const commManifest = registry.getManifest('SEC-08-COMMUNICATION');
+  const tenantsManifest = registry.getManifest('SEC-01-TENANTS');
+  const customizationManifest = registry.getManifest('SEC-11-CUSTOMIZATION');
+  const schoolAdminManifest = registry.getManifest('SEC-03-SCHOOL-ADMIN');
   assert.ok(commManifest);
+  assert.ok(tenantsManifest);
+  assert.ok(customizationManifest);
+  assert.ok(schoolAdminManifest);
+  assert.equal(tenantsManifest.permissions.length, 0);
+  assert.deepEqual(
+    customizationManifest.permissions.map((p) => p.key),
+    ['custom_fields.manage'],
+  );
+  assert.ok(
+    schoolAdminManifest.permissions.some((p) => p.key === 'academic.view') &&
+      schoolAdminManifest.permissions.some((p) => p.key === 'students.view'),
+  );
   assert.ok(Object.isFrozen(loadOrder));
   assert.ok(Object.isFrozen(allManifests));
   assert.ok(Object.isFrozen(commManifest));
@@ -272,18 +288,47 @@ test('AC-007-03: rejects duplicate IDs/keys, invalid namespaces, missing require
       err.message.includes('->'),
   );
 
-  // Invalid SemVer
+  // Invalid SemVer, leading-zero prereleases, numeric overflow, and malformed ranges
+  assert.equal(isValidSemVer('1.0.0'), true);
+  assert.equal(isValidSemVer('2.10.3+build.1'), true);
+  assert.equal(isValidSemVer('1.0.0-alpha.1'), true);
   assert.equal(isValidSemVer('not-a-version'), false);
+  assert.equal(isValidSemVer('1.0.0-01'), false);
+  assert.equal(isValidSemVer('1.0.0-beta.01'), false);
+  assert.equal(isValidSemVer('01.0.0'), false);
+  assert.equal(isValidSemVer('99999999999999999999.0.0'), false);
+  assert.equal(isValidSemVerRange('1.x'), false);
+  assert.equal(isValidSemVerRange('v1.0.0'), false);
+  assert.equal(isValidSemVerRange('>='), false);
+  assert.equal(isValidSemVerRange('1.0.0 - 2.0.0'), false);
+  assert.equal(isValidSemVerRange('^1.0.0-01'), false);
   assert.throws(
     () =>
       validateAndResolveSectorManifests([
-        makeManifest({ sectorId: 'SEC-01', version: 'v1' }),
+        makeManifest({ sectorId: 'SEC-01', version: '1.0.0-01' }),
+      ]),
+    (err: unknown) =>
+      err instanceof SectorManifestValidationError && err.code === 'INVALID_SEMVER',
+  );
+  assert.throws(
+    () =>
+      validateAndResolveSectorManifests([
+        makeManifest({
+          sectorId: 'SEC-01',
+          version: '99999999999999999999.0.0',
+        }),
       ]),
     (err: unknown) =>
       err instanceof SectorManifestValidationError && err.code === 'INVALID_SEMVER',
   );
 
-  // Incompatible dependency version
+  // Prerelease range semantics: stable ranges must NOT accept prereleases,
+  // while explicit prerelease ranges on the same [major, minor, patch] tuple do.
+  assert.equal(satisfiesSemVerRange('1.1.0-beta.1', '^1.0.0'), false);
+  assert.equal(satisfiesSemVerRange('1.0.0-alpha.1', '*'), false);
+  assert.equal(satisfiesSemVerRange('1.1.0-beta.1', '^1.0.0-beta.1'), false);
+  assert.equal(satisfiesSemVerRange('1.0.0-beta.2', '^1.0.0-beta.1'), true);
+  assert.equal(satisfiesSemVerRange('1.0.0-alpha.2', '>=1.0.0-alpha.1 <1.0.0'), true);
   assert.equal(satisfiesSemVerRange('1.2.0', '^2.0.0'), false);
   assert.equal(satisfiesSemVerRange('1.2.3', '^1.0.0'), true);
   assert.throws(
@@ -398,6 +443,134 @@ test('AC-007-04: optional dependencies degrade gracefully when absent/incompatib
     true,
   );
   assert.deepEqual(compatRegistry.getLoadOrder(), ['SEC-04-ACADEMIC', 'SEC-08']);
+
+  // Duplicate required dependency
+  assert.throws(
+    () =>
+      validateAndResolveSectorManifests([
+        makeManifest({ sectorId: 'SEC-A' }),
+        makeManifest({
+          sectorId: 'SEC-B',
+          dependencies: {
+            required: [
+              { sectorId: 'SEC-A', versionRange: '^1.0.0' },
+              { sectorId: 'SEC-A', versionRange: '^1.0.0' },
+            ],
+          },
+        }),
+      ]),
+    (err: unknown) =>
+      err instanceof SectorManifestValidationError &&
+      err.code === 'DUPLICATE_DEPENDENCY_DECLARATION',
+  );
+
+  // Dependency declared as both required and optional
+  assert.throws(
+    () =>
+      validateAndResolveSectorManifests([
+        makeManifest({ sectorId: 'SEC-A' }),
+        makeManifest({
+          sectorId: 'SEC-B',
+          dependencies: {
+            required: [{ sectorId: 'SEC-A', versionRange: '^1.0.0' }],
+            optional: [
+              {
+                sectorId: 'SEC-A',
+                versionRange: '^1.0.0',
+                capability: 'b.cap',
+                fallbackMode: 'DISABLED',
+              },
+            ],
+          },
+        }),
+      ]),
+    (err: unknown) =>
+      err instanceof SectorManifestValidationError &&
+      err.code === 'DUPLICATE_DEPENDENCY_DECLARATION',
+  );
+
+  // Ambiguous optional capability across multiple optional dependencies
+  assert.throws(
+    () =>
+      validateAndResolveSectorManifests([
+        makeManifest({ sectorId: 'SEC-A', version: '1.0.0' }),
+        makeManifest({ sectorId: 'SEC-B', version: '2.0.0' }),
+        makeManifest({
+          sectorId: 'SEC-C',
+          dependencies: {
+            required: [],
+            optional: [
+              {
+                sectorId: 'SEC-A',
+                versionRange: '^1.0.0',
+                capability: 'shared.cap',
+                fallbackMode: 'FALLBACK_A',
+              },
+              {
+                sectorId: 'SEC-B',
+                versionRange: '^1.0.0',
+                capability: 'shared.cap',
+                fallbackMode: 'FALLBACK_B',
+              },
+            ],
+          },
+        }),
+      ]),
+    (err: unknown) =>
+      err instanceof SectorManifestValidationError &&
+      err.code === 'AMBIGUOUS_OPTIONAL_CAPABILITY',
+  );
+
+  // Shuffled optional dependencies & shuffled manifests produce identical availability & status order
+  const optProviderA = makeManifest({ sectorId: 'SEC-OPT-A', version: '1.0.0' });
+  const optProviderB = makeManifest({ sectorId: 'SEC-OPT-B', version: '2.0.0' });
+  const consumerOrder1 = makeManifest({
+    sectorId: 'SEC-CONSUMER',
+    dependencies: {
+      required: [],
+      optional: [
+        {
+          sectorId: 'SEC-OPT-B',
+          versionRange: '^1.0.0',
+          capability: 'cap.b',
+          fallbackMode: 'OFF',
+        },
+        {
+          sectorId: 'SEC-OPT-A',
+          versionRange: '^1.0.0',
+          capability: 'cap.a',
+          fallbackMode: 'OFF',
+        },
+      ],
+    },
+  });
+  const consumerOrder2 = makeManifest({
+    sectorId: 'SEC-CONSUMER',
+    dependencies: {
+      required: [],
+      optional: [...consumerOrder1.dependencies.optional!].reverse(),
+    },
+  });
+  const reg1 = new SectorRegistryService([
+    optProviderA,
+    optProviderB,
+    consumerOrder1,
+  ]);
+  const reg2 = new SectorRegistryService([
+    consumerOrder2,
+    optProviderB,
+    optProviderA,
+  ]);
+  reg1.onModuleInit();
+  reg2.onModuleInit();
+  assert.deepEqual(
+    reg1.getOptionalDependencyStatuses('SEC-CONSUMER'),
+    reg2.getOptionalDependencyStatuses('SEC-CONSUMER'),
+  );
+  assert.equal(reg1.isCapabilityAvailable('SEC-CONSUMER', 'cap.a'), true);
+  assert.equal(reg1.isCapabilityAvailable('SEC-CONSUMER', 'cap.b'), false);
+  assert.equal(reg2.isCapabilityAvailable('SEC-CONSUMER', 'cap.a'), true);
+  assert.equal(reg2.isCapabilityAvailable('SEC-CONSUMER', 'cap.b'), false);
 
   // Compatible optional edge introducing a cycle must be rejected
   assert.throws(

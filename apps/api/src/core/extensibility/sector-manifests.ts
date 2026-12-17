@@ -26,31 +26,7 @@ const RAW_SECTOR_MANIFESTS: readonly SectorManifest[] = [
       { key: 'tenants.school_management', allowedOrganizations: ['SCHOOL'] },
       { key: 'tenants.module_catalog', allowedOrganizations: ['SCHOOL'] },
     ],
-    permissions: [
-      { key: 'overview.view', descriptionAr: 'عرض الإحصائيات والتنبيهات' },
-      { key: 'dashboard_layout.manage', descriptionAr: 'تخصيص تخطيط اللوحة' },
-      { key: 'students.view', descriptionAr: 'عرض ملفات الطلاب' },
-      { key: 'students.create', descriptionAr: 'إضافة وتسجيل الطلاب' },
-      { key: 'students.edit', descriptionAr: 'تعديل بيانات وحالة الطالب' },
-      { key: 'students.import', descriptionAr: 'الاستيراد الجماعي للطلاب' },
-      { key: 'students.export', descriptionAr: 'تصدير بيانات الطلاب' },
-      { key: 'parents.view', descriptionAr: 'عرض أولياء الأمور' },
-      { key: 'parents.manage', descriptionAr: 'إدارة حسابات وكلمات مرور أولياء الأمور' },
-      { key: 'staff.view', descriptionAr: 'عرض الموظفين' },
-      { key: 'staff.manage', descriptionAr: 'إضافة وتعديل الموظفين' },
-      { key: 'academic.view', descriptionAr: 'عرض السنوات والصفوف والفصول والمواد' },
-      { key: 'academic.manage', descriptionAr: 'تعديل السنوات والصفوف والفصول والمواد' },
-      { key: 'timetable.view', descriptionAr: 'عرض الجدول الدراسي' },
-      { key: 'timetable.manage', descriptionAr: 'تعديل وتبديل حصص الجدول' },
-      { key: 'custom_fields.manage', descriptionAr: 'إدارة الحقول المخصصة' },
-    ],
-    customizableEntities: [
-      {
-        entityKey: 'STUDENT',
-        labelAr: 'الطالب',
-        supportsCustomFields: true,
-      },
-    ],
+    permissions: [],
     compatibilityRequirements: {
       minCoreVersion: PLATFORM_CORE_VERSION,
     },
@@ -69,6 +45,74 @@ const RAW_SECTOR_MANIFESTS: readonly SectorManifest[] = [
     permissions: [
       { key: 'roles.manage', descriptionAr: 'إدارة الأدوار وشجرة الصلاحيات' },
       { key: 'audit_logs.view', descriptionAr: 'عرض سجل التدقيق' },
+    ],
+    compatibilityRequirements: {
+      minCoreVersion: PLATFORM_CORE_VERSION,
+    },
+  },
+  // Temporary compatibility manifest for SchoolAdminModule (core/school-admin).
+  // Blueprint ownership: academic.*/timetable.* -> SEC-04, students.*/parents.* -> SEC-05.
+  // Splitting SchoolAdminModule into standalone SEC-04/SEC-05 manifests requires owner approval.
+  {
+    sectorId: 'SEC-03-SCHOOL-ADMIN',
+    kind: 'CORE',
+    version: '1.0.0',
+    dependencies: {
+      required: [
+        { sectorId: 'SEC-01-TENANTS', versionRange: '^1.0.0' },
+        { sectorId: 'SEC-02-RBAC', versionRange: '^1.0.0' },
+      ],
+    },
+    capabilities: [
+      { key: 'school_admin.overview', allowedOrganizations: ['SCHOOL'] },
+      { key: 'school_admin.academic_structure', allowedOrganizations: ['SCHOOL'] },
+      { key: 'school_admin.student_affairs', allowedOrganizations: ['SCHOOL'] },
+      { key: 'school_admin.staff_directory', allowedOrganizations: ['SCHOOL'] },
+    ],
+    permissions: [
+      { key: 'overview.view', descriptionAr: 'عرض الإحصائيات والتنبيهات' },
+      { key: 'dashboard_layout.manage', descriptionAr: 'تخصيص تخطيط اللوحة' },
+      { key: 'students.view', descriptionAr: 'عرض ملفات الطلاب' },
+      { key: 'students.create', descriptionAr: 'إضافة وتسجيل الطلاب' },
+      { key: 'students.edit', descriptionAr: 'تعديل بيانات وحالة الطالب' },
+      { key: 'students.import', descriptionAr: 'الاستيراد الجماعي للطلاب' },
+      { key: 'students.export', descriptionAr: 'تصدير بيانات الطلاب' },
+      { key: 'parents.view', descriptionAr: 'عرض أولياء الأمور' },
+      { key: 'parents.manage', descriptionAr: 'إدارة حسابات وكلمات مرور أولياء الأمور' },
+      { key: 'staff.view', descriptionAr: 'عرض الموظفين' },
+      { key: 'staff.manage', descriptionAr: 'إضافة وتعديل الموظفين' },
+      { key: 'academic.view', descriptionAr: 'عرض السنوات والصفوف والفصول والمواد' },
+      { key: 'academic.manage', descriptionAr: 'تعديل السنوات والصفوف والفصول والمواد' },
+      { key: 'timetable.view', descriptionAr: 'عرض الجدول الدراسي' },
+      { key: 'timetable.manage', descriptionAr: 'تعديل وتبديل حصص الجدول' },
+    ],
+    compatibilityRequirements: {
+      minCoreVersion: PLATFORM_CORE_VERSION,
+    },
+  },
+  {
+    sectorId: 'SEC-11-CUSTOMIZATION',
+    kind: 'CORE',
+    version: '1.0.0',
+    dependencies: {
+      required: [
+        { sectorId: 'SEC-01-TENANTS', versionRange: '^1.0.0' },
+        { sectorId: 'SEC-02-RBAC', versionRange: '^1.0.0' },
+      ],
+    },
+    capabilities: [
+      { key: 'customization.dynamic_fields', allowedOrganizations: ['SCHOOL'] },
+      { key: 'customization.sector_registry', allowedOrganizations: ['SCHOOL'] },
+    ],
+    permissions: [
+      { key: 'custom_fields.manage', descriptionAr: 'إدارة الحقول المخصصة' },
+    ],
+    customizableEntities: [
+      {
+        entityKey: 'STUDENT',
+        labelAr: 'الطالب',
+        supportsCustomFields: true,
+      },
     ],
     compatibilityRequirements: {
       minCoreVersion: PLATFORM_CORE_VERSION,

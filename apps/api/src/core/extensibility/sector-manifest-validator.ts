@@ -24,6 +24,8 @@ export type SectorManifestValidationErrorCode =
   | 'DUPLICATE_PERMISSION_KEY'
   | 'DUPLICATE_CONFIG_KEY'
   | 'FORBIDDEN_CORE_DEPENDENCY'
+  | 'DUPLICATE_DEPENDENCY_DECLARATION'
+  | 'AMBIGUOUS_OPTIONAL_CAPABILITY'
   | 'SELF_DEPENDENCY'
   | 'MISSING_REQUIRED_DEPENDENCY'
   | 'INCOMPATIBLE_DEPENDENCY_VERSION'
@@ -219,7 +221,17 @@ export function validateAndResolveSectorManifests(
   };
 
   for (const manifest of manifests) {
+    const seenRequiredDeps = new Set<string>();
     for (const req of manifest.dependencies.required) {
+      if (seenRequiredDeps.has(req.sectorId)) {
+        throw new SectorManifestValidationError(
+          'DUPLICATE_DEPENDENCY_DECLARATION',
+          `Sector "${manifest.sectorId}" declares duplicate required dependency "${req.sectorId}".`,
+          { sectorId: manifest.sectorId, dependencyId: req.sectorId },
+        );
+      }
+      seenRequiredDeps.add(req.sectorId);
+
       if (!isValidSemVerRange(req.versionRange)) {
         throw new SectorManifestValidationError(
           'INVALID_VERSION_RANGE',
@@ -274,7 +286,38 @@ export function validateAndResolveSectorManifests(
     }
 
     const optResolutions: OptionalDependencyResolution[] = [];
+    const seenOptionalDeps = new Set<string>();
+    const seenOptionalCapabilities = new Set<string>();
     for (const opt of manifest.dependencies.optional ?? []) {
+      if (seenRequiredDeps.has(opt.sectorId)) {
+        throw new SectorManifestValidationError(
+          'DUPLICATE_DEPENDENCY_DECLARATION',
+          `Sector "${manifest.sectorId}" declares "${opt.sectorId}" as both required and optional.`,
+          { sectorId: manifest.sectorId, dependencyId: opt.sectorId },
+        );
+      }
+      if (seenOptionalDeps.has(opt.sectorId)) {
+        throw new SectorManifestValidationError(
+          'DUPLICATE_DEPENDENCY_DECLARATION',
+          `Sector "${manifest.sectorId}" declares duplicate optional dependency "${opt.sectorId}".`,
+          { sectorId: manifest.sectorId, dependencyId: opt.sectorId },
+        );
+      }
+      seenOptionalDeps.add(opt.sectorId);
+
+      if (seenOptionalCapabilities.has(opt.capability)) {
+        throw new SectorManifestValidationError(
+          'AMBIGUOUS_OPTIONAL_CAPABILITY',
+          `Sector "${manifest.sectorId}" declares ambiguous optional capability "${opt.capability}" across multiple optional dependencies.`,
+          {
+            sectorId: manifest.sectorId,
+            dependencyId: opt.sectorId,
+            capability: opt.capability,
+          },
+        );
+      }
+      seenOptionalCapabilities.add(opt.capability);
+
       if (!isValidSemVerRange(opt.versionRange)) {
         throw new SectorManifestValidationError(
           'INVALID_VERSION_RANGE',
@@ -349,6 +392,11 @@ export function validateAndResolveSectorManifests(
       addDagEdge(target.sectorId, manifest.sectorId);
     }
 
+    optResolutions.sort(
+      (a, b) =>
+        a.capability.localeCompare(b.capability, 'en') ||
+        a.sectorId.localeCompare(b.sectorId, 'en'),
+    );
     optionalDependenciesBySector[manifest.sectorId] = Object.freeze(optResolutions);
   }
 
