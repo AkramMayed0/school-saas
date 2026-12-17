@@ -88,8 +88,10 @@ before(async () => {
   await prisma.studentEnrollment.deleteMany();
   await prisma.studentProfile.deleteMany();
   await prisma.supervisorScope.deleteMany();
+  await prisma.schoolMembershipCustomRole.deleteMany();
   await prisma.schoolMembershipRole.deleteMany();
   await prisma.schoolMembership.deleteMany();
+  await prisma.customRole.deleteMany();
   await prisma.classroom.deleteMany();
   await prisma.grade.deleteMany();
   await prisma.academicYear.deleteMany();
@@ -598,11 +600,50 @@ test('4. Server-side student CSV export: authorization, showInExport, formula es
   );
   assert.equal(parentExp.status, 403);
 
-  // Teacher+Parent exports -> sees ONLY classA student, STAFF exportable field, NOT admin_export_id, NOT hidden_no_export
-  const teacherExp = await http(
+  // Teacher without students.export permission cannot export -> 403 (TSK-11-005D-1)
+  const unpermittedTeacherExp = await http(
     'GET',
     '/api/school-admin/students/export',
     fx.teacherParentToken,
+    fx.schoolAId,
+  );
+  assert.equal(unpermittedTeacherExp.status, 403);
+
+  // Grant scoped teacher-parent a CustomRole with students.view + students.export, then re-login
+  const exportRoleRes = await http('POST', '/api/roles', fx.adminAToken, fx.schoolAId, {
+    nameAr: 'تصدير الطلاب',
+    nameEn: 'Student Exporter',
+    permissions: ['students.view', 'students.export'],
+  });
+  assert.equal(exportRoleRes.status, 201);
+  const teacherUser = await prisma.user.findUnique({
+    where: { username: 'p11_tp' },
+    select: { id: true },
+  });
+  const teacherMembership = await prisma.schoolMembership.findUnique({
+    where: {
+      userId_schoolId: {
+        userId: teacherUser!.id,
+        schoolId: fx.schoolAId,
+      },
+    },
+    select: { id: true },
+  });
+  const grantExportRes = await http(
+    'PATCH',
+    `/api/school-admin/staff/${teacherMembership!.id}`,
+    fx.adminAToken,
+    fx.schoolAId,
+    { customRoleIds: [exportRoleRes.body.id] },
+  );
+  assert.equal(grantExportRes.status, 200);
+  const permittedTeacherToken = await login('p11_tp', 'TestPass123!');
+
+  // Scoped Teacher+Parent with students.export exports -> sees ONLY classA student, STAFF exportable field, NOT admin_export_id, NOT hidden_no_export
+  const teacherExp = await http(
+    'GET',
+    '/api/school-admin/students/export',
+    permittedTeacherToken,
     fx.schoolAId,
   );
   assert.equal(teacherExp.status, 200);

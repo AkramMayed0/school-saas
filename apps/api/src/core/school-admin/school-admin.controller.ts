@@ -229,8 +229,21 @@ export class SchoolAdminController {
 
   @RequirePermission('staff.manage')
   @Post('staff')
-  createStaff(@Req() req: { schoolId: string }, @Body() dto: CreateStaffDto) {
-    return this.schoolAdminService.createStaff(req.schoolId, dto);
+  createStaff(
+    @Req()
+    req: {
+      schoolId: string;
+      schoolRoles: SchoolRole[];
+      schoolPermissions: string[];
+    },
+    @CurrentUser() user: AuthUserPayload,
+    @Body() dto: CreateStaffDto,
+  ) {
+    return this.schoolAdminService.createStaff(req.schoolId, dto, {
+      userId: user.userId,
+      schoolRoles: req.schoolRoles,
+      schoolPermissions: req.schoolPermissions,
+    });
   }
 
   @RequirePermission('parents.view', 'parents.manage')
@@ -268,12 +281,7 @@ export class SchoolAdminController {
     }
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('students.export')
   @UseGuards(RateLimitGuard)
   @RateLimit(20, 60, 'EXPORT_IMPORT')
   @Get('students/export')
@@ -316,12 +324,7 @@ export class SchoolAdminController {
     return res.send(result.csv);
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('students.view')
   @Get('students/completeness')
   getStudentCompleteness(
     @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
@@ -336,6 +339,7 @@ export class SchoolAdminController {
     );
   }
 
+  @RequirePermission('students.import')
   @UseGuards(RateLimitGuard)
   @RateLimit(20, 60, 'EXPORT_IMPORT')
   @Get('students/import-template')
@@ -355,6 +359,7 @@ export class SchoolAdminController {
     return res.send(result.csv);
   }
 
+  @RequirePermission('students.import')
   @UseGuards(RateLimitGuard)
   @RateLimit(20, 60, 'EXPORT_IMPORT')
   @Post('students/bulk-preview')
@@ -442,7 +447,7 @@ export class SchoolAdminController {
   @RequirePermission('students.edit')
   @Patch('students/:id/lifecycle')
   updateStudentLifecycle(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: UpdateStudentLifecycleDto,
@@ -452,22 +457,31 @@ export class SchoolAdminController {
       id,
       dto,
       user.userId,
+      req.schoolRoles,
     );
   }
 
+  @RequirePermission('students.edit')
   @Post('students/:id/regenerate-code')
   regenerateParentCode(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
   ) {
-    return this.schoolAdminService.regenerateParentCode(req.schoolId, id);
+    return this.schoolAdminService.regenerateParentCode(
+      req.schoolId,
+      id,
+      user.userId,
+      req.schoolRoles,
+    );
   }
 
+  @RequirePermission('students.edit')
   @UseGuards(RateLimitGuard)
   @RateLimit(15, 60, 'SENSITIVE_WRITE')
   @Post('students/:id/reset-password')
   resetStudentPassword(
-    @Req() req: { schoolId: string },
+    @Req() req: { schoolId: string; schoolRoles: SchoolRole[] },
     @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: ResetStudentPasswordDto,
@@ -477,6 +491,7 @@ export class SchoolAdminController {
       id,
       dto,
       user.userId,
+      req.schoolRoles,
     );
   }
 
@@ -501,11 +516,21 @@ export class SchoolAdminController {
   @RequirePermission('staff.manage')
   @Patch('staff/:id')
   updateStaff(
-    @Req() req: { schoolId: string },
+    @Req()
+    req: {
+      schoolId: string;
+      schoolRoles: SchoolRole[];
+      schoolPermissions: string[];
+    },
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: UpdateStaffDto,
   ) {
-    return this.schoolAdminService.updateStaff(req.schoolId, id, dto);
+    return this.schoolAdminService.updateStaff(req.schoolId, id, dto, {
+      userId: user.userId,
+      schoolRoles: req.schoolRoles,
+      schoolPermissions: req.schoolPermissions,
+    });
   }
 
   @Post('staff/:id/reset-password')
@@ -647,17 +672,13 @@ export class SchoolAdminController {
     );
   }
 
-  @Roles(
-    SchoolRole.SCHOOL_ADMIN,
-    SchoolRole.VICE_PRINCIPAL,
-    SchoolRole.SUPERVISOR,
-    SchoolRole.TEACHER,
-  )
+  @RequirePermission('students.view', 'academic.view')
   @Get('student-policy')
   getStudentPolicy(@Req() req: { schoolId: string }) {
     return this.schoolAdminService.getStudentPolicy(req.schoolId);
   }
 
+  @RequirePermission('students.edit', 'academic.manage')
   @Roles(SchoolRole.SCHOOL_ADMIN, SchoolRole.VICE_PRINCIPAL)
   @Put('student-policy')
   updateStudentPolicy(
