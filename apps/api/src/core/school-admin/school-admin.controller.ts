@@ -236,9 +236,11 @@ export class SchoolAdminController {
       schoolRoles: SchoolRole[];
       schoolPermissions: string[];
     },
+    @CurrentUser() user: AuthUserPayload,
     @Body() dto: CreateStaffDto,
   ) {
     return this.schoolAdminService.createStaff(req.schoolId, dto, {
+      userId: user.userId,
       schoolRoles: req.schoolRoles,
       schoolPermissions: req.schoolPermissions,
     });
@@ -520,10 +522,12 @@ export class SchoolAdminController {
       schoolRoles: SchoolRole[];
       schoolPermissions: string[];
     },
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body() dto: UpdateStaffDto,
   ) {
     return this.schoolAdminService.updateStaff(req.schoolId, id, dto, {
+      userId: user.userId,
       schoolRoles: req.schoolRoles,
       schoolPermissions: req.schoolPermissions,
     });

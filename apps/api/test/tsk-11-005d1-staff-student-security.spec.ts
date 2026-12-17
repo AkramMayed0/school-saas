@@ -338,6 +338,16 @@ function resetState() {
       isActive: true,
       permissions: ['students.view', 'students.edit'],
     },
+    {
+      id: 'role-cross-school-b',
+      schoolId: 'school-B',
+      key: 'CROSS_SCHOOL_B',
+      nameAr: 'دور مدرسة ب',
+      nameEn: 'School B Role',
+      color: '#777',
+      isActive: true,
+      permissions: ['students.view'],
+    },
   ];
   for (const r of roles) state.customRoles.set(r.id, r);
 
@@ -611,6 +621,12 @@ const mockPrisma: any = {
         },
       ];
     }
+    if (sql.includes('FROM "SchoolMembership"')) {
+      const [id, schoolId] = values as [string, string];
+      const m = state.memberships.get(id);
+      if (!m || m.schoolId !== schoolId) return [];
+      return [{ id: m.id }];
+    }
     if (sql.includes('FROM "School"')) {
       return [{ id: values[0] }];
     }
@@ -754,18 +770,57 @@ const mockPrisma: any = {
       return { count: 1 };
     },
   },
+  supervisorScope: {
+    create: async ({ data }: any) => data,
+    createMany: async ({ data }: any) => ({ count: data.length }),
+  },
   customRole: {
     findMany: async ({ where }: any) => {
       const ids: string[] | undefined = where.id?.in;
       return Array.from(state.customRoles.values()).filter(
         (r) =>
           (!where.schoolId || r.schoolId === where.schoolId) &&
+          (where.isActive === undefined || r.isActive === where.isActive) &&
           (!ids || ids.includes(r.id)),
+      );
+    },
+  },
+  grade: {
+    findMany: async ({ where }: any) => {
+      const ids: string[] | undefined = where.id?.in;
+      const all = [
+        { id: 'grade-1', schoolId: 'school-A' },
+        { id: 'grade-2', schoolId: 'school-A' },
+      ];
+      return all.filter(
+        (g) => (!where.schoolId || g.schoolId === where.schoolId) && (!ids || ids.includes(g.id)),
       );
     },
   },
   classroom: {
     findMany: async ({ where }: any) => {
+      if (where.id?.in) {
+        const all = [
+          { id: 'room-a1', schoolId: 'school-A', gradeId: 'grade-1' },
+          { id: 'room-a2', schoolId: 'school-A', gradeId: 'grade-2' },
+        ];
+        return all.filter(
+          (r) =>
+            (!where.schoolId || r.schoolId === where.schoolId) &&
+            where.id.in.includes(r.id),
+        );
+      }
+      if (where.gradeId?.in) {
+        const all = [
+          { id: 'room-a1', schoolId: 'school-A', gradeId: 'grade-1' },
+          { id: 'room-a2', schoolId: 'school-A', gradeId: 'grade-2' },
+        ];
+        return all.filter(
+          (r) =>
+            (!where.schoolId || r.schoolId === where.schoolId) &&
+            where.gradeId.in.includes(r.gradeId),
+        );
+      }
       if (
         where.schoolId === 'school-A' &&
         (where.homeroomTeacherId === 'user-teacher-a' ||
@@ -783,6 +838,12 @@ const mockPrisma: any = {
       }
       return null;
     },
+  },
+  academicYear: {
+    findFirst: async () => null,
+  },
+  studentEnrollment: {
+    upsert: async () => ({}),
   },
   timetableSlot: {
     findMany: async () => [],
@@ -817,6 +878,7 @@ const mockPrisma: any = {
     update: async ({ where, data }: any) => {
       const s = state.students.get(where.id);
       if (!s) throw new Error('Student not found');
+      if (data.status !== undefined) s.status = data.status;
       if (data.parentInviteCode !== undefined) s.parentInviteCode = data.parentInviteCode;
       if (data.inviteUsesCount !== undefined) s.inviteUsesCount = data.inviteUsesCount;
       if (data.initialPassword !== undefined) s.initialPassword = data.initialPassword;
@@ -1217,4 +1279,193 @@ test('AC-005D1-03: sensitive student fields and ADMIN_ONLY customFields are stri
   assert.equal(editorUpdate.body.birthDate, undefined);
   assert.equal(editorUpdate.body.customFields?.admin_secret_note, undefined);
   assert.equal(editorUpdate.body.customFields?.allergy_info, 'Peanuts');
+
+  // updateStudent: non-Admin editor cannot overwrite sensitive student fields (403)
+  const editorSensitiveWrite = await reqJson(
+    'PATCH',
+    '/api/school-admin/students/stu-a1',
+    scopedEditorToken,
+    'school-A',
+    { guardianPhone: '0500000000' },
+  );
+  assert.equal(editorSensitiveWrite.status, 403);
+  assert.equal(state.students.get('stu-a1')!.guardianPhone, '0501112222');
+
+  // updateStudentLifecycle: non-Admin editor response strips PII and ADMIN_ONLY customFields
+  const lifecycleRes = await reqJson(
+    'PATCH',
+    '/api/school-admin/students/stu-a1/lifecycle',
+    scopedEditorToken,
+    'school-A',
+    { status: StudentStatus.ACTIVE },
+  );
+  assert.equal(lifecycleRes.status, 200, JSON.stringify(lifecycleRes.body));
+  assert.equal(lifecycleRes.body.initialPassword, undefined);
+  assert.equal(lifecycleRes.body.birthDate, undefined);
+  assert.equal(lifecycleRes.body.district, undefined);
+  assert.equal(lifecycleRes.body.address, undefined);
+  assert.equal(lifecycleRes.body.guardianPhone, undefined);
+  assert.equal(lifecycleRes.body.studentPhone, undefined);
+  assert.equal(lifecycleRes.body.customFields?.admin_secret_note, undefined);
+  assert.equal(lifecycleRes.body.customFields?.allergy_info, 'Peanuts');
+
+  // updateStudentLifecycle: out-of-scope classroom or cross-school student rejected
+  assert.equal(
+    (
+      await reqJson(
+        'PATCH',
+        '/api/school-admin/students/stu-a2/lifecycle',
+        scopedEditorToken,
+        'school-A',
+        { status: StudentStatus.ACTIVE },
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await reqJson(
+        'PATCH',
+        '/api/school-admin/students/stu-b1/lifecycle',
+        adminToken,
+        'school-A',
+        { status: StudentStatus.ACTIVE },
+      )
+    ).status,
+    404,
+  );
+});
+
+test('AC-005D1-04: legacy fallback, customRole removal, cross-school IDs, supervisor scope, and concurrency are blocked', async () => {
+  resetState();
+  const adminToken = signToken('user-admin-a');
+  const staffMgrToken = signToken('user-staff-mgr-a');
+  const initialUserCount = state.users.size;
+
+  // C. Restricted staff cannot assign legacy TEACHER or SUPERVISOR without CustomRoles (would activate default permissions)
+  const legacyTeacherRes = await reqJson('POST', '/api/school-admin/staff', staffMgrToken, 'school-A', {
+    username: 'legacy-teacher-esc',
+    password: 'Password123!',
+    fullName: 'Legacy Teacher',
+    roles: [SchoolRole.TEACHER],
+  });
+  assert.equal(legacyTeacherRes.status, 403);
+  assert.equal(state.users.size, initialUserCount);
+
+  const legacySupervisorRes = await reqJson('POST', '/api/school-admin/staff', staffMgrToken, 'school-A', {
+    username: 'legacy-sup-esc',
+    password: 'Password123!',
+    fullName: 'Legacy Supervisor',
+    roles: [SchoolRole.SUPERVISOR],
+    allClassrooms: true,
+  });
+  assert.equal(legacySupervisorRes.status, 403);
+  assert.equal(state.users.size, initialUserCount);
+
+  // D. Removing CustomRoles from a staff member with legacy TEACHER role cannot reactivate legacy fallback permissions
+  const teacherWithViewer = await reqJson('POST', '/api/school-admin/staff', staffMgrToken, 'school-A', {
+    username: 'teacher-with-viewer',
+    password: 'Password123!',
+    fullName: 'Teacher With Viewer',
+    roles: [SchoolRole.TEACHER],
+    customRoleIds: ['role-subset-viewer'],
+  });
+  assert.equal(teacherWithViewer.status, 201);
+  const targetMemId = teacherWithViewer.body.membershipId;
+
+  const stripCustomRolesRes = await reqJson(
+    'PATCH',
+    `/api/school-admin/staff/${targetMemId}`,
+    staffMgrToken,
+    'school-A',
+    { customRoleIds: [] },
+  );
+  assert.equal(stripCustomRolesRes.status, 403);
+  assert.deepEqual(state.memberships.get(targetMemId)!.customRoleIds, ['role-subset-viewer']);
+
+  // F. Cross-school customRoleIds are rejected (even for SCHOOL_ADMIN) with zero partial writes
+  const crossSchoolRoleRes = await reqJson('POST', '/api/school-admin/staff', adminToken, 'school-A', {
+    username: 'cross-school-role-user',
+    password: 'Password123!',
+    fullName: 'Cross School Role User',
+    roles: [],
+    customRoleIds: ['role-cross-school-b'],
+  });
+  assert.equal(crossSchoolRoleRes.status, 400);
+  assert.equal(state.users.size, initialUserCount + 1);
+
+  // G. Restricted staff cannot assign out-of-scope supervisor classroom/grade/allClassrooms
+  state.customRoles.set('role-sup-mgr', {
+    id: 'role-sup-mgr',
+    schoolId: 'school-A',
+    key: 'SUP_MGR',
+    nameAr: 'مدير مشرفين',
+    nameEn: 'Sup Manager',
+    color: '#888',
+    isActive: true,
+    permissions: [
+      'staff.manage',
+      'students.view',
+      'parents.view',
+      'academic.view',
+      'timetable.view',
+      'timetable.manage',
+      'attendance.view',
+      'attendance.record',
+      'attendance.behavior',
+      'homework.view',
+      'grades.view',
+      'groups.view',
+      'groups.post',
+      'groups.manage',
+      'communication.use',
+      'transport.view',
+      'transport.events',
+      'overview.view',
+    ],
+  });
+  state.memberships.get('mem-staff-mgr-a')!.customRoleIds = ['role-sup-mgr'];
+
+  const supAllClassrooms = await reqJson('POST', '/api/school-admin/staff', staffMgrToken, 'school-A', {
+    username: 'sup-all-rooms',
+    password: 'Password123!',
+    fullName: 'Sup All Rooms',
+    roles: [SchoolRole.SUPERVISOR],
+    allClassrooms: true,
+  });
+  assert.equal(supAllClassrooms.status, 403);
+
+  const supOutOfScopeRoom = await reqJson('POST', '/api/school-admin/staff', staffMgrToken, 'school-A', {
+    username: 'sup-room-a2',
+    password: 'Password123!',
+    fullName: 'Sup Room A2',
+    roles: [SchoolRole.SUPERVISOR],
+    classroomIds: ['room-a2'],
+  });
+  assert.equal(supOutOfScopeRoom.status, 403);
+
+  // In-scope supervisor classroom succeeds
+  const supInScopeRoom = await reqJson('POST', '/api/school-admin/staff', staffMgrToken, 'school-A', {
+    username: 'sup-room-a1',
+    password: 'Password123!',
+    fullName: 'Sup Room A1',
+    roles: [SchoolRole.SUPERVISOR],
+    classroomIds: ['room-a1'],
+  });
+  assert.equal(supInScopeRoom.status, 201);
+
+  // I. Concurrent role modification cannot bypass delegation
+  state.memberships.get('mem-staff-mgr-a')!.customRoleIds = ['role-staff-mgr'];
+  const [c1, c2] = await Promise.all([
+    reqJson('PATCH', `/api/school-admin/staff/${targetMemId}`, staffMgrToken, 'school-A', {
+      customRoleIds: [],
+    }),
+    reqJson('PATCH', `/api/school-admin/staff/${targetMemId}`, staffMgrToken, 'school-A', {
+      roles: [SchoolRole.TEACHER],
+      customRoleIds: [],
+    }),
+  ]);
+  assert.equal(c1.status, 403);
+  assert.equal(c2.status, 403);
+  assert.deepEqual(state.memberships.get(targetMemId)!.customRoleIds, ['role-subset-viewer']);
 });

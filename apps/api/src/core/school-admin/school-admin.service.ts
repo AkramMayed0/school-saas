@@ -10,6 +10,7 @@ import {
   AttendanceStatus,
   BusEventType,
   CustomFieldEntity,
+  CustomFieldVisibility,
   InvoiceStatus,
   ModuleKey,
   Prisma,
@@ -39,6 +40,7 @@ import {
 } from '../common/arabic-search.util';
 import { serializeCsv } from '../common/csv.util';
 import { CustomFieldsService } from '../custom-fields/custom-fields.service';
+import { resolveEffectivePermissions } from '../roles/custom-roles.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   AutoAssignClassroomsDto,
@@ -1343,21 +1345,49 @@ export class SchoolAdminService {
     });
   }
 
-  private async assertCanAssignStaffRoles(
+  private async assertCanDelegateStaffConfiguration(
+    tx: Prisma.TransactionClient,
     schoolId: string,
-    roles?: SchoolRole[],
-    customRoleIds?: string[],
+    resultingRoles: SchoolRole[],
+    resultingCustomRoleIds: string[],
     actorScope?: {
+      userId?: string;
       schoolRoles: SchoolRole[];
       schoolPermissions: string[];
     },
-  ): Promise<void> {
-    if (!actorScope) return;
+    supervisorInput?: {
+      allClassrooms?: boolean;
+      gradeIds?: string[];
+      classroomIds?: string[];
+    },
+  ): Promise<string[]> {
+    if (
+      !actorScope ||
+      !Array.isArray(actorScope.schoolRoles) ||
+      !Array.isArray(actorScope.schoolPermissions)
+    ) {
+      throw new ForbiddenException('Missing authorization context');
+    }
+
+    const uniqueCustomRoleIds = Array.from(new Set(resultingCustomRoleIds));
+    const customRoles =
+      uniqueCustomRoleIds.length > 0
+        ? await tx.customRole.findMany({
+            where: { id: { in: uniqueCustomRoleIds }, schoolId, isActive: true },
+            select: { id: true, isActive: true, permissions: true },
+          })
+        : [];
+
+    if (customRoles.length !== uniqueCustomRoleIds.length) {
+      throw new BadRequestException(
+        'One or more customRoleIds are invalid, inactive, or belong to another school',
+      );
+    }
 
     const isSchoolAdmin = actorScope.schoolRoles.includes(SchoolRole.SCHOOL_ADMIN);
     if (
       !isSchoolAdmin &&
-      roles?.some(
+      resultingRoles.some(
         (role) =>
           role === SchoolRole.SCHOOL_ADMIN || role === SchoolRole.VICE_PRINCIPAL,
       )
@@ -1367,47 +1397,116 @@ export class SchoolAdminService {
       );
     }
 
-    if (!isSchoolAdmin && customRoleIds && customRoleIds.length > 0) {
-      const targetRoles = await this.prisma.customRole.findMany({
-        where: { id: { in: customRoleIds }, schoolId },
-        select: { id: true, permissions: true },
-      });
+    if (!isSchoolAdmin) {
+      const resultingEffectivePermissions = resolveEffectivePermissions(
+        resultingRoles,
+        customRoles,
+      );
       const heldPermissions = new Set(actorScope.schoolPermissions);
-      for (const role of targetRoles) {
-        const perms = Array.isArray(role.permissions)
-          ? (role.permissions as unknown[])
-          : [];
-        const unauthorized = perms.filter(
-          (p): p is string => typeof p === 'string' && !heldPermissions.has(p),
+      const unauthorized = resultingEffectivePermissions.filter(
+        (p) => !heldPermissions.has(p),
+      );
+      if (unauthorized.length > 0) {
+        throw new ForbiddenException(
+          `Cannot delegate permissions you do not hold: ${unauthorized.join(', ')}`,
         );
-        if (unauthorized.length > 0) {
-          throw new ForbiddenException(
-            `Cannot assign custom role with permissions you do not hold: ${unauthorized.join(', ')}`,
+      }
+    }
+
+    if (resultingRoles.includes(SchoolRole.SUPERVISOR) && supervisorInput) {
+      const uniqueGradeIds = Array.from(new Set(supervisorInput.gradeIds ?? []));
+      const uniqueClassroomIds = Array.from(
+        new Set(supervisorInput.classroomIds ?? []),
+      );
+
+      if (uniqueGradeIds.length > 0) {
+        const validGrades = await tx.grade.findMany({
+          where: { id: { in: uniqueGradeIds }, schoolId },
+          select: { id: true },
+        });
+        if (validGrades.length !== uniqueGradeIds.length) {
+          throw new BadRequestException(
+            'One or more gradeIds do not belong to this school',
           );
         }
       }
+
+      if (uniqueClassroomIds.length > 0) {
+        const validClassrooms = await tx.classroom.findMany({
+          where: { id: { in: uniqueClassroomIds }, schoolId },
+          select: { id: true },
+        });
+        if (validClassrooms.length !== uniqueClassroomIds.length) {
+          throw new BadRequestException(
+            'One or more classroomIds do not belong to this school',
+          );
+        }
+      }
+
+      if (
+        !isSchoolAdmin &&
+        !actorScope.schoolRoles.includes(SchoolRole.VICE_PRINCIPAL)
+      ) {
+        if (!actorScope.userId) {
+          throw new ForbiddenException(
+            'Missing actor identity for supervisor scope validation',
+          );
+        }
+        const actorScopedRoomIds =
+          await this.accessScope.getStaffScopedClassroomIds(
+            schoolId,
+            actorScope.userId,
+            actorScope.schoolRoles,
+          );
+        if (actorScopedRoomIds !== null) {
+          const allowedSet = new Set(actorScopedRoomIds);
+          if (supervisorInput.allClassrooms) {
+            throw new ForbiddenException(
+              'Cannot assign all-classrooms supervisor scope beyond your own scope',
+            );
+          }
+          for (const roomId of uniqueClassroomIds) {
+            if (!allowedSet.has(roomId)) {
+              throw new ForbiddenException(
+                'Cannot assign supervisor classroom scope beyond your own scope',
+              );
+            }
+          }
+          if (uniqueGradeIds.length > 0) {
+            const gradeRooms = await tx.classroom.findMany({
+              where: { schoolId, gradeId: { in: uniqueGradeIds } },
+              select: { id: true },
+            });
+            if (
+              gradeRooms.length === 0 ||
+              gradeRooms.some((room) => !allowedSet.has(room.id))
+            ) {
+              throw new ForbiddenException(
+                'Cannot assign supervisor grade scope beyond your own scope',
+              );
+            }
+          }
+        }
+      }
     }
+
+    return uniqueCustomRoleIds;
   }
 
   async createStaff(
     schoolId: string,
     dto: CreateStaffDto,
     actorScope?: {
+      userId?: string;
       schoolRoles: SchoolRole[];
       schoolPermissions: string[];
     },
   ) {
-    const roles = dto.roles ?? [];
-    if (roles.length === 0 && (!dto.customRoleIds || dto.customRoleIds.length === 0)) {
+    const roles = Array.from(new Set(dto.roles ?? []));
+    const customRoleIds = Array.from(new Set(dto.customRoleIds ?? []));
+    if (roles.length === 0 && customRoleIds.length === 0) {
       throw new BadRequestException('يجب تحديد دور واحد على الأقل للموظف');
     }
-
-    await this.assertCanAssignStaffRoles(
-      schoolId,
-      roles,
-      dto.customRoleIds,
-      actorScope,
-    );
 
     const username = dto.username.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { username } });
@@ -1418,6 +1517,22 @@ export class SchoolAdminService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
     return this.prisma.$transaction(async (tx) => {
+      const validatedCustomRoleIds =
+        await this.assertCanDelegateStaffConfiguration(
+          tx,
+          schoolId,
+          roles,
+          customRoleIds,
+          actorScope,
+          roles.includes(SchoolRole.SUPERVISOR)
+            ? {
+                allClassrooms: dto.allClassrooms,
+                gradeIds: dto.gradeIds,
+                classroomIds: dto.classroomIds,
+              }
+            : undefined,
+        );
+
       const user = await tx.user.create({
         data: {
           username,
@@ -1444,19 +1559,13 @@ export class SchoolAdminService {
         });
       }
 
-      if (dto.customRoleIds && dto.customRoleIds.length > 0) {
-        const validCustomRoles = await tx.customRole.findMany({
-          where: { id: { in: dto.customRoleIds }, schoolId },
-          select: { id: true },
+      if (validatedCustomRoleIds.length > 0) {
+        await tx.schoolMembershipCustomRole.createMany({
+          data: validatedCustomRoleIds.map((customRoleId) => ({
+            membershipId: membership.id,
+            customRoleId,
+          })),
         });
-        if (validCustomRoles.length > 0) {
-          await tx.schoolMembershipCustomRole.createMany({
-            data: validCustomRoles.map((cr) => ({
-              membershipId: membership.id,
-              customRoleId: cr.id,
-            })),
-          });
-        }
       }
 
       if (roles.includes(SchoolRole.SUPERVISOR)) {
@@ -1470,10 +1579,10 @@ export class SchoolAdminService {
             gradeId?: string;
             classroomId?: string;
           }> = [];
-          for (const gradeId of dto.gradeIds || []) {
+          for (const gradeId of Array.from(new Set(dto.gradeIds || []))) {
             scopeRows.push({ membershipId: membership.id, gradeId });
           }
-          for (const classroomId of dto.classroomIds || []) {
+          for (const classroomId of Array.from(new Set(dto.classroomIds || []))) {
             scopeRows.push({ membershipId: membership.id, classroomId });
           }
           if (scopeRows.length > 0) {
@@ -1486,7 +1595,7 @@ export class SchoolAdminService {
         membershipId: membership.id,
         user: { id: user.id, username: user.username, fullName: user.fullName },
         roles,
-        customRoleIds: dto.customRoleIds ?? [],
+        customRoleIds: validatedCustomRoleIds,
       };
     });
   }
@@ -1660,6 +1769,57 @@ export class SchoolAdminService {
     };
   }
 
+  private sanitizeStudentRecord<
+    T extends {
+      initialPassword?: unknown;
+      customFields?: unknown;
+      birthDate?: unknown;
+      district?: unknown;
+      address?: unknown;
+      guardianPhone?: unknown;
+      studentPhone?: unknown;
+    },
+  >(
+    student: T,
+    customFieldDefs: Array<{ key: string; visibility: CustomFieldVisibility }>,
+    actorRoles: SchoolRole[],
+  ) {
+    const { initialPassword: _omitInitialPassword, ...safeStudent } = student;
+    const sanitizedCustomFields =
+      this.customFieldsService.sanitizeCustomFieldsForRoles(
+        customFieldDefs,
+        student.customFields,
+        actorRoles,
+      );
+
+    if (!this.accessScope.isAdminOrVP(actorRoles)) {
+      const {
+        birthDate: _omitBirthDate,
+        district: _omitDistrict,
+        address: _omitAddress,
+        guardianPhone: _omitGuardianPhone,
+        studentPhone: _omitStudentPhone,
+        ...nonSensitiveStudent
+      } = safeStudent;
+      return {
+        ...nonSensitiveStudent,
+        customFields: sanitizedCustomFields,
+      };
+    }
+
+    return {
+      ...safeStudent,
+      customFields: sanitizedCustomFields,
+    };
+  }
+
+  private async getStudentCustomFieldVisibilityDefs(schoolId: string) {
+    return this.prisma.customFieldDefinition.findMany({
+      where: { schoolId, entityType: CustomFieldEntity.STUDENT, isActive: true },
+      select: { key: true, visibility: true },
+    });
+  }
+
   async listStudents(
     schoolId: string,
     userId?: string,
@@ -1768,34 +1928,9 @@ export class SchoolAdminService {
     ]);
     const total = countedTotal;
 
-    const isAdminOrVp = this.accessScope.isAdminOrVP(schoolRoles);
-    const mapped = students.map((s) => {
-      const { initialPassword: _omitInitialPassword, ...safeStudent } = s;
-      const sanitizedCustomFields =
-        this.customFieldsService.sanitizeCustomFieldsForRoles(
-          customFieldDefs,
-          s.customFields,
-          schoolRoles,
-        );
-      if (!isAdminOrVp) {
-        const {
-          birthDate: _omitBirthDate,
-          district: _omitDistrict,
-          address: _omitAddress,
-          guardianPhone: _omitGuardianPhone,
-          studentPhone: _omitStudentPhone,
-          ...nonSensitiveStudent
-        } = safeStudent;
-        return {
-          ...nonSensitiveStudent,
-          customFields: sanitizedCustomFields,
-        };
-      }
-      return {
-        ...safeStudent,
-        customFields: sanitizedCustomFields,
-      };
-    });
+    const mapped = students.map((s) =>
+      this.sanitizeStudentRecord(s, customFieldDefs, schoolRoles),
+    );
 
     if (query?.paginated) {
       return { items: mapped, total, page, limit: take };
@@ -2009,6 +2144,19 @@ export class SchoolAdminService {
     actorUserId?: string,
     actorRoles: SchoolRole[] = [SchoolRole.SCHOOL_ADMIN],
   ) {
+    if (
+      !this.accessScope.isAdminOrVP(actorRoles) &&
+      (dto.birthDate !== undefined ||
+        dto.district !== undefined ||
+        dto.address !== undefined ||
+        dto.guardianPhone !== undefined ||
+        dto.studentPhone !== undefined)
+    ) {
+      throw new ForbiddenException(
+        'Only School Admin or Vice Principal can modify sensitive student contact or identity fields',
+      );
+    }
+
     if (actorUserId) {
       await this.accessScope.assertCanAccessStudent(
         schoolId,
@@ -2199,37 +2347,15 @@ export class SchoolAdminService {
       });
     }
 
-    const customFieldDefs = await this.prisma.customFieldDefinition.findMany({
-      where: { schoolId, entityType: CustomFieldEntity.STUDENT, isActive: true },
-      select: { key: true, visibility: true },
-    });
-    const sanitizedCustomFields =
-      this.customFieldsService.sanitizeCustomFieldsForRoles(
-        customFieldDefs,
-        updated.customFields,
-        actorRoles,
-      );
-
-    const { initialPassword: _omitInitialPassword, ...safeUpdated } = updated;
-    if (!this.accessScope.isAdminOrVP(actorRoles)) {
-      const {
-        birthDate: _omitBirthDate,
-        district: _omitDistrict,
-        address: _omitAddress,
-        guardianPhone: _omitGuardianPhone,
-        studentPhone: _omitStudentPhone,
-        ...nonSensitiveUpdated
-      } = safeUpdated;
-      return {
-        ...nonSensitiveUpdated,
-        customFields: sanitizedCustomFields,
-        ...(overflowedToClassroomName ? { overflowedToClassroomName } : {}),
-      };
-    }
+    const customFieldDefs = await this.getStudentCustomFieldVisibilityDefs(schoolId);
+    const sanitized = this.sanitizeStudentRecord(
+      updated,
+      customFieldDefs,
+      actorRoles,
+    );
 
     return {
-      ...safeUpdated,
-      customFields: sanitizedCustomFields,
+      ...sanitized,
       ...(overflowedToClassroomName ? { overflowedToClassroomName } : {}),
     };
   }
@@ -2379,7 +2505,8 @@ export class SchoolAdminService {
       });
     }
 
-    return updated;
+    const customFieldDefs = await this.getStudentCustomFieldVisibilityDefs(schoolId);
+    return this.sanitizeStudentRecord(updated, customFieldDefs, actorRoles);
   }
 
   async regenerateParentCode(
@@ -2920,37 +3047,18 @@ export class SchoolAdminService {
     membershipId: string,
     dto: UpdateStaffDto,
     actorScope?: {
+      userId?: string;
       schoolRoles: SchoolRole[];
       schoolPermissions: string[];
     },
   ) {
-    const membership = await this.prisma.schoolMembership.findFirst({
-      where: { id: membershipId, schoolId },
-      include: { roles: true },
-    });
-    if (!membership) {
-      throw new NotFoundException('Staff membership not found');
-    }
-
     if (
-      actorScope &&
-      !actorScope.schoolRoles.includes(SchoolRole.SCHOOL_ADMIN) &&
-      membership.roles.some((r) => r.role === SchoolRole.SCHOOL_ADMIN) &&
-      (dto.roles !== undefined ||
-        dto.customRoleIds !== undefined ||
-        dto.isActive !== undefined)
+      !actorScope ||
+      !Array.isArray(actorScope.schoolRoles) ||
+      !Array.isArray(actorScope.schoolPermissions)
     ) {
-      throw new ForbiddenException(
-        'Only School Admin can modify a School Admin account',
-      );
+      throw new ForbiddenException('Missing authorization context');
     }
-
-    await this.assertCanAssignStaffRoles(
-      schoolId,
-      dto.roles,
-      dto.customRoleIds,
-      actorScope,
-    );
 
     const shouldRevoke =
       dto.isActive === false ||
@@ -2958,6 +3066,59 @@ export class SchoolAdminService {
       dto.customRoleIds !== undefined;
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const lockedRows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "SchoolMembership" WHERE id = ${membershipId} AND "schoolId" = ${schoolId} FOR UPDATE`;
+      if (!lockedRows[0]) {
+        throw new NotFoundException('Staff membership not found');
+      }
+
+      const membership = await tx.schoolMembership.findFirst({
+        where: { id: membershipId, schoolId },
+        include: {
+          roles: true,
+          customRoles: {
+            select: { customRoleId: true },
+          },
+        },
+      });
+      if (!membership) {
+        throw new NotFoundException('Staff membership not found');
+      }
+
+      const isSchoolAdmin = actorScope.schoolRoles.includes(SchoolRole.SCHOOL_ADMIN);
+      if (
+        !isSchoolAdmin &&
+        membership.roles.some((r) => r.role === SchoolRole.SCHOOL_ADMIN) &&
+        (dto.roles !== undefined ||
+          dto.customRoleIds !== undefined ||
+          dto.isActive !== undefined)
+      ) {
+        throw new ForbiddenException(
+          'Only School Admin can modify a School Admin account',
+        );
+      }
+
+      const resultingRoles =
+        dto.roles !== undefined
+          ? Array.from(new Set(dto.roles))
+          : membership.roles.map((r) => r.role);
+      const resultingCustomRoleIds =
+        dto.customRoleIds !== undefined
+          ? Array.from(new Set(dto.customRoleIds))
+          : membership.customRoles.map((cr) => cr.customRoleId);
+
+      if (dto.roles !== undefined || dto.customRoleIds !== undefined) {
+        if (resultingRoles.length === 0 && resultingCustomRoleIds.length === 0) {
+          throw new BadRequestException('يجب تحديد دور واحد على الأقل للموظف');
+        }
+        await this.assertCanDelegateStaffConfiguration(
+          tx,
+          schoolId,
+          resultingRoles,
+          resultingCustomRoleIds,
+          actorScope,
+        );
+      }
+
       if (dto.fullName !== undefined) {
         await tx.user.update({
           where: { id: membership.userId },
@@ -2974,9 +3135,9 @@ export class SchoolAdminService {
 
       if (dto.roles !== undefined) {
         await tx.schoolMembershipRole.deleteMany({ where: { membershipId } });
-        if (dto.roles.length > 0) {
+        if (resultingRoles.length > 0) {
           await tx.schoolMembershipRole.createMany({
-            data: dto.roles.map((role) => ({ membershipId, role })),
+            data: resultingRoles.map((role) => ({ membershipId, role })),
           });
         }
       }
@@ -2985,19 +3146,13 @@ export class SchoolAdminService {
         await tx.schoolMembershipCustomRole.deleteMany({
           where: { membershipId },
         });
-        if (dto.customRoleIds.length > 0) {
-          const validCustomRoles = await tx.customRole.findMany({
-            where: { id: { in: dto.customRoleIds }, schoolId },
-            select: { id: true },
+        if (resultingCustomRoleIds.length > 0) {
+          await tx.schoolMembershipCustomRole.createMany({
+            data: resultingCustomRoleIds.map((customRoleId) => ({
+              membershipId,
+              customRoleId,
+            })),
           });
-          if (validCustomRoles.length > 0) {
-            await tx.schoolMembershipCustomRole.createMany({
-              data: validCustomRoles.map((cr) => ({
-                membershipId,
-                customRoleId: cr.id,
-              })),
-            });
-          }
         }
       }
 
@@ -3034,8 +3189,8 @@ export class SchoolAdminService {
       });
     });
 
-    if (shouldRevoke) {
-      notifyUsersRevoked([membership.userId]);
+    if (shouldRevoke && updated?.user?.id) {
+      notifyUsersRevoked([updated.user.id]);
     }
 
     return updated;
