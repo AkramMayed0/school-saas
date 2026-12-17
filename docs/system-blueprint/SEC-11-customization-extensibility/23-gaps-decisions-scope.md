@@ -1,6 +1,6 @@
 # 23 — الفجوات والقرارات والنطاق (`Gaps, Decisions & Scope`)
 
-> **تنبيه حوكمة:** جميع القرارات (`DEC-11-01..09`, `ADR-11-01..10`, `UX-DEC-01..04`) بحالة **`Proposed`** (`0 Accepted`)؛ ولا تُعد الصلاحيات القانونية والتنظيمية للوزارة محسومة (`UNK-41`).
+> **تنبيه حوكمة:** اعتُمِد القراران `DEC-11-01` (`Modular Monolith`) و`ADR-11-01` (`Explicit Central Manifest Registration`) فقط من قِبل صاحب المشروع بتاريخ `2026-12-16` ضمن نطاق `#35` (`TSK-11-007`)؛ بينما تبقى بقية القرارات (`DEC-11-02..09`, `ADR-11-02..10`, `UX-DEC-01..04`) بحالة **`Proposed`**، ولا تُعد الصلاحيات القانونية والتنظيمية للوزارة محسومة (`UNK-41`).
 
 ## 1. سجل الفجوات (`GAP`) والمجاهيل (`UNK`) المصنفة حسب الطبيعة
 
@@ -23,9 +23,9 @@
 
 ---
 
-## 2. سجل القرارات المعلقة (`DEC-11`, `ADR-11`, `UX-DEC` — جميعها `Proposed`)
-- **`DEC-11-01..09`:** `Modular Monolith` (`01`), `Hybrid Core+JSON` (`02`), `Workflow Templates` (`03`), `Deny-by-default` (`04`), تفكيك المفاتيح المجمعة (`05`), الوراثة الأولية `Platform/School` (`06`), أولوية `STAFF/PARENT` (`07`), حزمة `SEC-08 Foundation` (`08`), و**`Institutional Independence & Selective Adoption`** (`09`).
-- **`ADR-11-01..10`:** موثقة بالكامل في [Phase 04 — ADRs](../../strategic-analysis/09.5-deep-workflow-benchmarking/SEC-11-customization-extensibility/phase-04-technical-architecture/23-architecture-decision-records.md) (`10` قرارات `Proposed`).
+## 2. سجل القرارات (`DEC-11`, `ADR-11`, `UX-DEC`)
+- **`DEC-11-01..09`:** `Modular Monolith` (`01` — **`Accepted 2026-12-16` ضمن `#35`**)، `Hybrid Core+JSON` (`02` — `Proposed`)، `Workflow Templates` (`03` — `Proposed`)، `Deny-by-default` (`04` — `Proposed`)، تفكيك المفاتيح المجمعة (`05` — `Proposed`)، الوراثة الأولية `Platform/School` (`06` — `Proposed`)، أولوية `STAFF/PARENT` (`07` — `Proposed`)، حزمة `SEC-08 Foundation` (`08` — `Proposed`)، و**`Institutional Independence & Selective Adoption`** (`09` — `Proposed`).
+- **`ADR-11-01..10`:** موثقة بالكامل في [Phase 04 — ADRs](../../strategic-analysis/09.5-deep-workflow-benchmarking/SEC-11-customization-extensibility/phase-04-technical-architecture/23-architecture-decision-records.md) (`ADR-11-01` **`Accepted 2026-12-16`**, و`ADR-11-02..10` بحالة `Proposed`).
 - **`UX-DEC-01..04`:** `IA-C` (`01`), `UX-C` (`02`), بدائل لوحة المفاتيح (`03`), و`SEC-08 Foundation UX` (`04`) (`Proposed`).
 
 ---

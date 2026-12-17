@@ -10,6 +10,7 @@
     "db:migrate:dev": "pnpm --filter @school-saas/api prisma:migrate:dev",
     "db:migrate:deploy": "pnpm --filter @school-saas/api prisma:migrate:deploy",
     "typecheck": "pnpm --filter @school-saas/shared build && pnpm --filter @school-saas/shared typecheck && pnpm --filter @school-saas/api exec tsc --noEmit && pnpm --filter @school-saas/admin-web exec tsc --noEmit && pnpm --filter @school-saas/app exec tsc --noEmit",
+    "validate:manifests": "pnpm --filter @school-saas/api validate:manifests",
     "lint": "pnpm --filter @school-saas/admin-web lint"
   }
 }

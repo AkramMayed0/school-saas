@@ -74,4 +74,5 @@ export * from './enrollment';
 export * from './grading';
 export * from './ministry';
 export * from './permissions';
+export * from './sector-manifest';
 export * from './student-policy';

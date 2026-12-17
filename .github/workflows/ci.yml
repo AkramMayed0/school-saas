@@ -59,6 +59,9 @@ jobs:
       - name: Typecheck all apps
         run: pnpm typecheck
 
+      - name: Validate Sector Manifests & DAG
+        run: pnpm validate:manifests
+
       - name: Run API unit & security e2e tests
         env:
           DATABASE_URL: postgresql://postgres:ci_root_password@127.0.0.1:5432/school_saas_test?schema=public
